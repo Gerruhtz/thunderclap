@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        task: [assembleDebug, lintDebug]
+        task: [assembleDebug, lintDebug, testDebugUnitTest]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6

@@ -1,7 +1,9 @@
 package io.github.gerruhtz.thunderclap
 
 import android.annotation.SuppressLint
+import android.hardware.display.DisplayManager
 import android.os.Bundle
+import android.view.Display
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -9,41 +11,73 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
 /** Home on the main screen. */
-class MainActivity : ProbeActivity("Main")
+class MainActivity : HomeActivity("Main")
 
 /** Home on any other screen, if the firmware lets us have it. */
-class SecondaryHomeActivity : ProbeActivity("Secondary")
+class SecondaryHomeActivity : HomeActivity("Secondary") {
+    override fun onStart() {
+        super.onStart()
+        Home.bottomScreens++
+    }
 
-/** Records everything that shows which screen has focus and controller input. */
-abstract class ProbeActivity(private val role: String) : ComponentActivity() {
+    override fun onStop() {
+        Home.bottomScreens--
+        super.onStop()
+    }
+}
+
+const val TOP_DISPLAY = Display.DEFAULT_DISPLAY
+
+/** A home screen. Also records focus and input for the hardware test. */
+abstract class HomeActivity(private val role: String) : ComponentActivity() {
     // Window focus is per display on the Thor, so both screens can have it at once.
     // Only the top resumed activity receives the controls.
     private var hasControls by mutableStateOf(false)
     private var inputCount by mutableIntStateOf(0)
     private var lastInput by mutableStateOf("none yet")
 
+    private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) Home.addRoot(uri)
+    }
+
+    fun pickFolder() = folderPicker.launch(null)
+
+    fun bottomDisplayId(): Int? = getSystemService(DisplayManager::class.java).displays
+        .firstOrNull { it.displayId != TOP_DISPLAY }?.displayId
+
     private fun log(event: String) = ProbeLog.add("[$role, display ${display?.displayId}] $event")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        Home.start(applicationContext)
         log("created")
         setContent {
-            BackHandler { } // Home has nowhere to go back to.
-            ProbeScreen(
-                role = role,
-                displayId = display?.displayId ?: 0,
-                hasControls = hasControls,
-                inputCount = inputCount,
-                lastInput = lastInput,
-                onLaunch = { app, displayId -> launchOn(app, displayId) },
-            )
+            BackHandler { Home.back() }
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                when {
+                    Home.debug -> ProbeScreen(
+                        role = role,
+                        displayId = display?.displayId ?: 0,
+                        hasControls = hasControls,
+                        inputCount = inputCount,
+                        lastInput = lastInput,
+                        onLaunch = { app, displayId -> launchOn(app, displayId) },
+                    )
+                    // Browse on the bottom and preview on top, unless an app has the bottom screen.
+                    this is MainActivity && Home.bottomScreens > 0 -> PreviewScreen()
+                    else -> BrowseScreen(this)
+                }
+            }
         }
     }
 
@@ -81,6 +115,7 @@ abstract class ProbeActivity(private val role: String) : ComponentActivity() {
             recordInput(key)
             log("$key from ${event.device?.name ?: "unknown device"}")
         }
+        if (!Home.debug && Home.onKey(this, event)) return true
         return super.dispatchKeyEvent(event)
     }
 

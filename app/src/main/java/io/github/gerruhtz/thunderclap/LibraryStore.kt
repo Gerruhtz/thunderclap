@@ -1,0 +1,102 @@
+package io.github.gerruhtz.thunderclap
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+import java.io.File
+
+/** What Thunderclap remembers: the scanned games and the chosen emulators. */
+class LibraryStore(private val context: Context) {
+    private val file = File(context.filesDir, "library.json")
+    private val choices = context.getSharedPreferences("emulators", Context.MODE_PRIVATE)
+
+    /** ROM folders we still have access to. Android keeps this list for us. */
+    fun roots(): List<Uri> = context.contentResolver.persistedUriPermissions
+        .filter { it.isReadPermission && DocumentsContract.isTreeUri(it.uri) }
+        .map { it.uri }
+
+    fun addRoot(uri: Uri) =
+        context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+
+    fun load(): List<Game> {
+        if (!file.exists()) return emptyList()
+        return try {
+            JSONArray(file.readText()).objects().map { json ->
+                Game(
+                    uri = json.getString("uri"),
+                    fileName = json.getString("file"),
+                    title = json.getString("title"),
+                    consoleId = json.getString("console"),
+                    related = json.getJSONArray("related").let { a -> List(a.length()) { a.getString(it) } },
+                )
+            }
+        } catch (e: JSONException) {
+            ProbeLog.add("Library unreadable, needs a rescan: ${e.message}")
+            emptyList()
+        }
+    }
+
+    /** Scans every ROM folder and saves the result. Slow, so keep it off the main thread. */
+    fun rescan(): List<Game> {
+        val games = scan(roots().map(::rootNode))
+        val json = JSONArray(
+            games.map {
+                JSONObject()
+                    .put("uri", it.uri)
+                    .put("file", it.fileName)
+                    .put("title", it.title)
+                    .put("console", it.consoleId)
+                    .put("related", JSONArray(it.related))
+            },
+        )
+        val temporary = File(context.filesDir, "library.json.tmp")
+        temporary.writeText(json.toString())
+        temporary.renameTo(file)
+        return games
+    }
+
+    fun emulatorFor(game: Game): Emulator? {
+        val installed = installedEmulators(context, game.consoleId)
+        fun chosen(key: String) = choices.getString(key, null)?.let { id -> installed.find { it.id == id } }
+        return chosen("game:${game.uri}") ?: chosen("console:${game.consoleId}") ?: installed.firstOrNull()
+    }
+
+    fun chooseForGame(game: Game, emulator: Emulator) =
+        choices.edit().putString("game:${game.uri}", emulator.id).apply()
+
+    /** Also clears this game's own choice, so the new one visibly applies to it. */
+    fun chooseForConsole(game: Game, emulator: Emulator) =
+        choices.edit()
+            .putString("console:${game.consoleId}", emulator.id)
+            .remove("game:${game.uri}")
+            .apply()
+
+    private fun rootNode(tree: Uri): Node {
+        val id = DocumentsContract.getTreeDocumentId(tree)
+        return Node(id.substringAfterLast('/').substringAfterLast(':'), tree.toString(), true) { list(tree, id) }
+    }
+
+    private fun list(tree: Uri, folderId: String): List<Node> {
+        val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE)
+        val uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, folderId)
+        val nodes = mutableListOf<Node>()
+        context.contentResolver.query(uri, columns, null, null, null)?.use { cursor ->
+            while (cursor.moveToNext()) {
+                val id = cursor.getString(0)
+                nodes += Node(
+                    name = cursor.getString(1),
+                    uri = DocumentsContract.buildDocumentUriUsingTree(tree, id).toString(),
+                    isFolder = cursor.getString(2) == Document.MIME_TYPE_DIR,
+                ) { list(tree, id) }
+            }
+        }
+        return nodes
+    }
+}
+
+private fun JSONArray.objects(): List<JSONObject> = List(length()) { getJSONObject(it) }

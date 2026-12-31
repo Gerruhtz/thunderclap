@@ -8,7 +8,6 @@ version yet.
 - Thunderclap is a home launcher for the AYN Thor, on both screens.
 - The user decides what the second screen does. Apps that use both screens get
   both; otherwise a second app can run there.
-
 - The physical controls go to the last touched screen, unless the user turns on
   AYN's focus lock with its Quick Settings tile. Android doesn't let Thunderclap
   change that setting, only read it.
@@ -21,6 +20,15 @@ version yet.
 - Consoles are recognized by the usual folder names (`snes`, `gba`), with file
   extensions as a fallback.
 - Group them automatically into a smart folder per console.
+
+### Emulators
+
+- No emulator is special. RetroArch is one option among many, next to
+  standalone emulators and apps like PokeDaisy.
+- Each console has a list of emulators that can run it. Only installed ones are
+  offered.
+- A dedicated emulator is the default over RetroArch. The user can choose another
+  per console or per game.
 
 ### Metadata and artwork
 

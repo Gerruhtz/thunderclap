@@ -1,0 +1,77 @@
+package io.github.gerruhtz.thunderclap
+
+/** A file or folder from any source, so scanning can be tested without Android. */
+class Node(
+    val name: String,
+    val uri: String,
+    val isFolder: Boolean,
+    private val list: () -> List<Node> = { emptyList() },
+) {
+    val children: List<Node> by lazy(list)
+    val extension: String get() = name.substringAfterLast('.', "").lowercase()
+    val baseName: String get() = name.substringBeforeLast('.')
+}
+
+/** [related] holds the other files of a multi-file game, such as disc tracks. */
+data class Game(
+    val uri: String,
+    val fileName: String,
+    val title: String,
+    val consoleId: String,
+    val related: List<String> = emptyList(),
+)
+
+private const val MAX_DEPTH = 4
+private val sheets = setOf("cue", "gdi", "m3u")
+private val tracks = setOf("bin", "img", "raw")
+private val skippedFolders = setOf("savedata", "ppsspp_state", "cheats", "textures", "system")
+
+fun scan(roots: List<Node>): List<Game> =
+    roots.flatMap { scanFolder(it, consoleForFolder(it.name), 0) }
+        .distinctBy { it.uri }
+        .sortedBy { it.title.lowercase() }
+
+/** With no known [console], subfolder names and then file extensions decide. */
+private fun scanFolder(folder: Node, console: Console?, depth: Int): List<Game> {
+    val (folders, files) = folder.children.partition { it.isFolder }
+    val sheetNames = files.filter { it.extension in sheets }.map { it.baseName }
+
+    val games = files.mapNotNull { file ->
+        if (file.name.startsWith(".")) return@mapNotNull null
+        val owner = when {
+            console == null -> consoleForExtension(file.extension)
+            file.extension in console.extensions -> console
+            else -> null
+        } ?: return@mapNotNull null
+        // Only hide tracks that belong to a sheet: a lone .bin can be a whole game.
+        if (file.extension in tracks && sheetNames.any { file.name.startsWith(it) }) return@mapNotNull null
+        val related = if (file.extension in sheets) {
+            files.filter { it !== file && it.name.startsWith(file.baseName) }.map { it.uri }
+        } else {
+            emptyList()
+        }
+        Game(file.uri, file.name, cleanTitle(file.name), owner.id, related)
+    }
+    if (depth >= MAX_DEPTH) return games
+    return games + folders
+        .filter { !it.name.startsWith(".") && it.name.lowercase() !in skippedFolders }
+        .flatMap { scanFolder(it, console ?: consoleForFolder(it.name), depth + 1) }
+}
+
+private val tags = Regex("""\s*(\([^)]*\)|\[[^\]]*])""")
+private val releaseNumber = Regex("""^\d{4} - """)
+private val underscoreArticle = Regex("""_ (The|A|An)\b""")
+private val trailingArticle = Regex("""^(.+?), (The|A|An)( - .*)?$""")
+
+/** "Legend of Zelda, The - Oracle of Ages (USA).zip" becomes "The Legend of Zelda: Oracle of Ages". */
+fun cleanTitle(fileName: String): String {
+    val base = fileName.substringBeforeLast('.')
+    val title = base
+        .replace(tags, "")
+        .replace(releaseNumber, "")
+        .replace(underscoreArticle, ", $1")
+        .replace(trailingArticle, "$2 $1$3")
+        .replaceFirst(" - ", ": ")
+        .trim()
+    return title.ifEmpty { base }
+}

@@ -7,12 +7,9 @@ otherwise you can run a second app there.
 
 ## Status
 
-Very early. The current build is a hardware probe, not a usable launcher. It
-answers three questions about the Thor:
-
-1. Can Thunderclap be the home app on both screens?
-2. Can any app be launched on the second screen, and does it stay there?
-3. Does touching the second screen take controller input away from the first?
+Very early. Thunderclap finds the games in your ROM folders, groups them per
+console and starts them in the emulators you have installed. There is no artwork
+yet. See [REQUIREMENTS.md](REQUIREMENTS.md) for what is planned.
 
 ## Getting a build
 

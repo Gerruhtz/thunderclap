@@ -1,0 +1,78 @@
+package io.github.gerruhtz.thunderclap
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class ScannerTest {
+    private fun file(name: String) = Node(name, "uri:$name", isFolder = false)
+    private fun folder(name: String, vararg children: Node) =
+        Node(name, "uri:$name", isFolder = true) { children.toList() }
+
+    private fun scanNames(vararg roots: Node) =
+        scan(roots.toList()).map { it.consoleId to it.fileName }.toSet()
+
+    @Test
+    fun `folder names decide the console`() {
+        val root = folder("ROM", folder("gb", file("A.zip")), folder("GBA", file("B.zip")), folder("ps", file("C.chd")))
+        assertEquals(setOf("gb" to "A.zip", "gba" to "B.zip", "psx" to "C.chd"), scanNames(root))
+    }
+
+    @Test
+    fun `picking a console folder directly works`() {
+        assertEquals(setOf("snes" to "A.zip"), scanNames(folder("snes", file("A.zip"))))
+    }
+
+    @Test
+    fun `extensions are the fallback in unknown folders`() {
+        val root = folder("Stuff", file("A.gba"), file("B.zip"), folder("More", file("C.nds"), file("D.iso")))
+        assertEquals(setOf("gba" to "A.gba", "nds" to "C.nds"), scanNames(root))
+    }
+
+    @Test
+    fun `tracks are hidden behind their cue but a lone bin is a game`() {
+        val root = folder(
+            "ps",
+            file("Castle (Europe).cue"),
+            file("Castle (Europe) (Track 1).bin"),
+            file("Castle (Europe) (Track 2).bin"),
+            file("Warrior (Europe).bin"),
+        )
+        val games = scan(listOf(root))
+        assertEquals(listOf("Castle (Europe).cue", "Warrior (Europe).bin"), games.map { it.fileName })
+        assertEquals(
+            listOf("uri:Castle (Europe) (Track 1).bin", "uri:Castle (Europe) (Track 2).bin"),
+            games.first().related,
+        )
+    }
+
+    @Test
+    fun `save data, hidden files and firmware are not games`() {
+        val root = folder(
+            "ROM",
+            folder("psp", file("Game.iso"), folder("PSP", folder("SAVEDATA", file("Fake.iso")), file(".nomedia"))),
+            folder("BIOS", file("SCPH1001.BIN"), file("Firmware.zip"), file("prod.keys")),
+        )
+        assertEquals(setOf("psp" to "Game.iso"), scanNames(root))
+    }
+
+    @Test
+    fun `shared extensions do not identify a console`() {
+        assertNull(consoleForExtension("zip"))
+        assertNull(consoleForExtension("iso"))
+        assertEquals("n64", consoleForExtension("z64")?.id)
+    }
+
+    @Test
+    fun `titles are cleaned up`() {
+        val expected = mapOf(
+            "Legend of Zelda, The - Oracle of Ages (USA, Australia).zip" to "The Legend of Zelda: Oracle of Ages",
+            "Legend of Zelda_ The - Link's Awakening DX (USA_ Europe) (Rev 2).zip" to "The Legend of Zelda: Link's Awakening DX",
+            "4171 - Mario & Luigi - Bowser's Inside Story (US)(M3)(XenoPhobia).nds" to "Mario & Luigi: Bowser's Inside Story",
+            "Ocarina of Time (U) (V1.2) [!].z64" to "Ocarina of Time",
+            "Shadow of the Colossus (USA).iso" to "Shadow of the Colossus",
+            "(USA).zip" to "(USA)",
+        )
+        expected.forEach { (name, title) -> assertEquals(title, cleanTitle(name)) }
+    }
+}
