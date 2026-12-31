@@ -37,7 +37,7 @@ class Artwork(context: Context) {
             if (target.length() > 0) continue
             val name = safeArtName(game.fileName.substringBeforeLast('.'))
             val found = download(system, art, name, target) ||
-                index(system, art).best(game.fileName)?.let { download(system, art, it, target) } == true
+                index(system, art).best(game.fileName)?.let { download(system, art, it, target, LISTED) } == true
             if (!found) target.writeBytes(ByteArray(0))
         }
     }
@@ -49,13 +49,13 @@ class Artwork(context: Context) {
 
     private fun index(system: String, art: Art): ArtIndex = synchronized(indexes) {
         indexes.getOrPut("$system/${art.folder}") {
-            val page = open("${encode(system)}/${art.folder}/")?.use { it.readBytes().decodeToString() }.orEmpty()
-            ArtIndex(links.findAll(page).map { Uri.decode(it.groupValues[1].replace("&amp;", "&")) }.toList())
+            val page = open("${Uri.encode(system)}/${art.folder}/")?.use { it.readBytes().decodeToString() }.orEmpty()
+            ArtIndex(linkedImages(page).map { Uri.decode(it) })
         }
     }
 
-    private fun download(system: String, art: Art, name: String, target: File): Boolean {
-        val input = open("${encode(system)}/${art.folder}/${encode(name)}.png") ?: return false
+    private fun download(system: String, art: Art, name: String, target: File, query: String = ""): Boolean {
+        val input = open("${Uri.encode(system)}/${art.folder}/${Uri.encode(name)}.png$query") ?: return false
         val temporary = File(target.path + ".tmp")
         input.use { source -> temporary.outputStream().use { source.copyTo(it) } }
         return temporary.renameTo(target)
@@ -75,14 +75,20 @@ class Artwork(context: Context) {
             else -> throw IOException("Artwork server answered $responseCode")
         }
     }
-
-    /** The server can't find some names with plain brackets, which Android leaves alone. */
-    private fun encode(part: String) = Uri.encode(part).replace("(", "%28").replace(")", "%29")
-
-    private companion object {
-        val links = Regex("""href="([^"]+)\.png"""")
-    }
 }
+
+/**
+ * The server can remember for weeks that an image was missing, even once it is
+ * there. For images it lists itself, asking slightly differently avoids that.
+ */
+private const val LISTED = "?listed"
+
+/** The images a directory page links to. Not a regex: Android copies the whole page for every match. */
+fun linkedImages(page: String): List<String> = page.splitToSequence("href=\"").drop(1)
+    .map { it.substringBefore('"') }
+    .filter { it.endsWith(".png") }
+    .map { it.removeSuffix(".png").replace("&amp;", "&") }
+    .toList()
 
 /** Libretro replaces characters that some file systems don't allow. */
 fun safeArtName(name: String): String = name.replace(Regex("""[&*/:`<>?\\|"]"""), "_")

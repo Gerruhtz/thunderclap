@@ -38,6 +38,12 @@ class ArtworkTest {
     }
 
     @Test
+    fun `reads image links from a directory page`() {
+        val page = """<a href="../">../</a> <a href="A%20%28USA%29.png">A (USA).png</a> 1 <a href="B&amp;C.png">B</a>"""
+        assertEquals(listOf("A%20%28USA%29", "B&C"), linkedImages(page))
+    }
+
+    @Test
     fun `unsafe characters are replaced`() {
         assertEquals("Ratchet _ Clank (USA)", safeArtName("Ratchet & Clank (USA)"))
     }

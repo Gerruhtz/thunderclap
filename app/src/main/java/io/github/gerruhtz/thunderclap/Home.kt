@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Uri
+import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -422,6 +423,7 @@ object Home {
                 return@launch
             }
             var done = 0
+            val started = SystemClock.elapsedRealtime()
             try {
                 for (batch in todo.chunked(DOWNLOADS_AT_ONCE)) {
                     progress = "Getting artwork… $done of ${todo.size}"
@@ -432,7 +434,8 @@ object Home {
                     imagesFound++
                 }
                 val without = todo.count { artwork.find(it, Art.Box) == null }
-                ProbeLog.add("Artwork: looked up ${todo.size} games, $without without box art")
+                val seconds = (SystemClock.elapsedRealtime() - started) / 1000
+                ProbeLog.add("Artwork: looked up ${todo.size} games in $seconds s, $without without box art")
                 if (retry) message = if (without == 0) "All games have artwork" else "No box art found for $without games"
             } catch (e: IOException) {
                 ProbeLog.add("Artwork stopped: ${e.message}")
