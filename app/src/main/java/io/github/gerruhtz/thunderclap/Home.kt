@@ -599,6 +599,11 @@ object Home {
         )
     }
 
+    /** The user closed the folder picker, so forget the download that needed it. */
+    fun onNoFolder() {
+        waitingForFolder = null
+    }
+
     fun addRoot(uri: Uri) {
         store.addRoot(uri)
         hasRoots = true

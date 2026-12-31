@@ -121,7 +121,7 @@ abstract class HomeActivity(private val role: String) : ComponentActivity() {
     private var lastInput by mutableStateOf("none yet")
 
     private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) Home.addRoot(uri)
+        if (uri != null) Home.addRoot(uri) else Home.onNoFolder()
     }
 
     /** Opens at [current], if given. */
