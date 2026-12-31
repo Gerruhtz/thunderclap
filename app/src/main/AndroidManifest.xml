@@ -40,12 +40,15 @@
             </intent-filter>
         </activity>
 
-        <!-- Home for displays other than the main one. -->
+        <!-- Home for displays other than the main one. Has its own affinity because Android
+             otherwise sees it as a duplicate of the main home, and closes it when hidden. -->
         <activity
             android:name=".SecondaryHomeActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation"
             android:exported="true"
-            android:stateNotNeeded="true">
+            android:launchMode="singleTask"
+            android:stateNotNeeded="true"
+            android:taskAffinity=".secondary">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.SECONDARY_HOME" />
