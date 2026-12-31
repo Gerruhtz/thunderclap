@@ -101,9 +101,11 @@ abstract class HomeActivity(private val role: String) : ComponentActivity() {
             BackHandler { Home.back() }
             // We track the selection ourselves. With nothing to focus, Android also
             // stops swallowing the first D-pad press after a touch.
+            // Read outside the effect, as Compose doesn't run it again for reads inside.
+            val needsFocus = Home.debug || Home.account != null
             SideEffect {
                 (window.decorView as ViewGroup).descendantFocusability =
-                    if (Home.debug || Home.account != null) ViewGroup.FOCUS_AFTER_DESCENDANTS else ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                    if (needsFocus) ViewGroup.FOCUS_AFTER_DESCENDANTS else ViewGroup.FOCUS_BLOCK_DESCENDANTS
             }
             val light = Home.theme == Theme.Light
             LaunchedEffect(light) {
