@@ -140,10 +140,12 @@ private fun TileGrid(activity: HomeActivity, modifier: Modifier) {
     val tiles = Home.tiles
     val selection = Home.selection
     val state = rememberLazyGridState(initialFirstVisibleItemIndex = selection)
-    LaunchedEffect(selection) {
+    // Also when tiles appear, because the grid then holds on to its old position.
+    LaunchedEffect(selection, tiles.size) {
         val layout = state.layoutInfo
         val item = layout.visibleItemsInfo.find { it.index == selection }
         val fits = item != null &&
+            layout.totalItemsCount == tiles.size &&
             item.offset.y >= 0 &&
             item.offset.y + item.size.height <= layout.viewportEndOffset
         if (!fits) state.animateScrollToItem(selection)
@@ -212,7 +214,7 @@ private fun TileCard(tile: Tile, selected: Boolean, modifier: Modifier) {
                 is Tile.OfApp -> Image(tile.app.icon, contentDescription = null, modifier = Modifier.size(56.dp))
                 is Tile.AllGames -> Symbol("All")
                 Tile.AddFolder -> Symbol("+")
-                Tile.Settings -> Symbol("Set")
+                Tile.Settings -> Symbol("⚙")
                 Tile.AllApps -> Symbol("Apps")
             }
         }

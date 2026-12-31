@@ -49,13 +49,13 @@ class Artwork(context: Context) {
 
     private fun index(system: String, art: Art): List<String> = synchronized(indexes) {
         indexes.getOrPut("$system/${art.folder}") {
-            val page = open("${Uri.encode(system)}/${art.folder}/")?.use { it.readBytes().decodeToString() }.orEmpty()
+            val page = open("${encode(system)}/${art.folder}/")?.use { it.readBytes().decodeToString() }.orEmpty()
             links.findAll(page).map { Uri.decode(it.groupValues[1].replace("&amp;", "&")) }.toList()
         }
     }
 
     private fun download(system: String, art: Art, name: String, target: File): Boolean {
-        val input = open("${Uri.encode(system)}/${art.folder}/${Uri.encode(name)}.png") ?: return false
+        val input = open("${encode(system)}/${art.folder}/${encode(name)}.png") ?: return false
         val temporary = File(target.path + ".tmp")
         input.use { source -> temporary.outputStream().use { source.copyTo(it) } }
         return temporary.renameTo(target)
@@ -76,6 +76,9 @@ class Artwork(context: Context) {
         }
     }
 
+    /** The server can't find names with plain brackets, which Android leaves alone. */
+    private fun encode(part: String) = Uri.encode(part).replace("(", "%28").replace(")", "%29")
+
     private companion object {
         val links = Regex("""href="([^"]+)\.png"""")
     }
@@ -84,12 +87,13 @@ class Artwork(context: Context) {
 /** Libretro replaces characters that some file systems don't allow. */
 fun safeArtName(name: String): String = name.replace(Regex("""[&*/:`<>?\\|"]"""), "_")
 
-/** The name for the same game, preferring the one whose region and version match best. */
+/** The name for the same game, preferring the one with the most matching and fewest other tags. */
 fun bestArtName(fileName: String, names: List<String>): String? {
     val wanted = artKey(fileName.substringBeforeLast('.'))
     if (wanted.isEmpty()) return null
     val tags = artTags(fileName)
-    return names.filter { artKey(it) == wanted }.maxByOrNull { (artTags(it) intersect tags).size }
+    return names.filter { artKey(it) == wanted }
+        .maxWithOrNull(compareBy({ (artTags(it) intersect tags).size }, { -(artTags(it) - tags).size }))
 }
 
 private val tagPattern = Regex("""\(([^)]*)\)|\[[^\]]*]""")

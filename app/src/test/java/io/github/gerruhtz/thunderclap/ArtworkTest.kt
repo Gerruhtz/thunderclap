@@ -26,6 +26,12 @@ class ArtworkTest {
     }
 
     @Test
+    fun `prefers the plain release over special editions`() {
+        val editions = listOf("Contra III (USA) (Virtual Console)", "Contra III (USA)", "Contra III (World)")
+        assertEquals("Contra III (USA)", bestArtName("Contra III (USA) (Rev 1).zip", editions))
+    }
+
+    @Test
     fun `never settles for a different game`() {
         assertNull(bestArtName("Pokemon - White Version (USA).nds", names))
         assertNull(bestArtName("(USA).nds", names))
