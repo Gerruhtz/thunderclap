@@ -1,0 +1,23 @@
+# Gradle / Kotlin
+.gradle/
+.kotlin/
+build/
+
+# Android
+local.properties
+*.apk
+*.aab
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Signing keys. Only the shared debug key is committed, on purpose.
+*.jks
+*.keystore
+keystore.properties
+!/app/debug.keystore
+
+# IDE / OS
+.idea/
+*.iml
+.DS_Store
