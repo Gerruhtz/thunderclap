@@ -1,7 +1,12 @@
 package io.github.gerruhtz.thunderclap
 
 import android.annotation.SuppressLint
+import android.app.ActivityOptions
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.display.DisplayManager
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.SystemClock
@@ -102,6 +107,9 @@ object Home {
     private const val DOWNLOADS_AT_ONCE = 4
     private const val JINGLE_DELAY_MS = 700L
 
+    /** How long both screens get to settle after sleep. */
+    private const val WAKE_MS = 700L
+
     /** How long RetroArch gets to either show itself or quit. */
     private const val QUIT_CHECK_MS = 1500L
 
@@ -162,6 +170,9 @@ object Home {
     /** How many home screens are showing on the bottom display. */
     var bottomScreens by mutableIntStateOf(0)
 
+    /** Whether we had the bottom screen when the device went to sleep. */
+    var bottomSlept = false
+
     /** False while an app has the bottom screen: browsing then moves to the top. */
     val browsingOnBottom: Boolean get() = layout == Layout.BrowseOnBottom && bottomScreens > 0
 
@@ -180,6 +191,12 @@ object Home {
         jinglesOn = store.jinglesOn()
         loadSources()
         scope.launch { followJingles() }
+        val onWake = object : BroadcastReceiver() {
+            override fun onReceive(receiverContext: Context, intent: Intent) {
+                scope.launch { restoreBottomScreen() }
+            }
+        }
+        context.registerReceiver(onWake, IntentFilter(Intent.ACTION_SCREEN_ON))
         hasRoots = store.roots().isNotEmpty()
         lastPlayed = store.lastPlayed()
         dockKeys = store.dock()
@@ -190,6 +207,23 @@ object Home {
             if (hasRoots) rescan(quiet = true)
         }
         refreshApps()
+    }
+
+    /**
+     * The Thor closes the home on the bottom screen when it sleeps, which leaves
+     * an older app there. Not during a game, as this takes the controls.
+     */
+    private suspend fun restoreBottomScreen() {
+        delay(WAKE_MS)
+        if (!bottomSlept || bottomScreens > 0 || !topShowing) return
+        val bottom = context.getSystemService(DisplayManager::class.java).displays
+            .firstOrNull { it.displayId != TOP_DISPLAY } ?: return
+        ProbeLog.add("Bringing back the bottom screen after sleep")
+        val home = Intent(context, SecondaryHomeActivity::class.java)
+            .setAction(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_SECONDARY_HOME)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        context.startActivity(home, ActivityOptions.makeBasic().setLaunchDisplayId(bottom.displayId).toBundle())
     }
 
     fun refreshApps() {

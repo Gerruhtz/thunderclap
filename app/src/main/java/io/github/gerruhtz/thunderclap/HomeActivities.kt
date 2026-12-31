@@ -1,10 +1,12 @@
 package io.github.gerruhtz.thunderclap
 
 import android.annotation.SuppressLint
+import android.app.ActivityOptions
 import android.content.Intent
 import android.graphics.Color.TRANSPARENT
 import android.hardware.display.DisplayManager
 import android.os.Bundle
+import android.os.PowerManager
 import android.view.Display
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -43,6 +45,30 @@ class MainActivity : HomeActivity("Main") {
 
 /** Home on any other screen, if the firmware lets us have it. */
 class SecondaryHomeActivity : HomeActivity("Secondary") {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) followHomeButton(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        followHomeButton(intent)
+    }
+
+    /**
+     * The Thor's Home button only acts on the screen that was touched last, and
+     * for this one it opens us without a category. Home should mean both screens.
+     */
+    private fun followHomeButton(intent: Intent) {
+        if (!intent.categories.isNullOrEmpty() || Home.topShowing) return
+        log("Home button, so going home on top as well")
+        val home = Intent(this, MainActivity::class.java)
+            .setAction(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_HOME)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(home, ActivityOptions.makeBasic().setLaunchDisplayId(TOP_DISPLAY).toBundle())
+    }
+
     override fun onStart() {
         super.onStart()
         Home.bottomScreens++
@@ -50,6 +76,7 @@ class SecondaryHomeActivity : HomeActivity("Secondary") {
 
     override fun onStop() {
         Home.bottomScreens--
+        Home.bottomSlept = !getSystemService(PowerManager::class.java).isInteractive
         super.onStop()
     }
 }
@@ -73,7 +100,7 @@ abstract class HomeActivity(private val role: String) : ComponentActivity() {
     fun bottomDisplayId(): Int? = getSystemService(DisplayManager::class.java).displays
         .firstOrNull { it.displayId != TOP_DISPLAY }?.displayId
 
-    private fun log(event: String) = ProbeLog.add("[$role, display ${display?.displayId}] $event")
+    protected fun log(event: String) = ProbeLog.add("[$role, display ${display?.displayId}] $event")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
