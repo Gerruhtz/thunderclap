@@ -99,6 +99,7 @@ class RemoteLibrary(
 
     private val games = mutableStateMapOf<Int, List<RemoteGame>>()
     private val byUri = mutableMapOf<String, RemoteGame>()
+    private val infos = mutableMapOf<String, GameInfo>()
     private val transfers = mutableStateMapOf<String, DownloadState>()
     private val titles = mutableMapOf<String, String>()
     private val queue = ArrayDeque<Transfer>()
@@ -123,6 +124,7 @@ class RemoteLibrary(
         platforms = emptyList()
         games.clear()
         byUri.clear()
+        infos.clear()
         status = null
         cataloging?.cancel()
         catalog = null
@@ -211,6 +213,18 @@ class RemoteLibrary(
                     temporary.delete()
                 }
             }
+        }
+    }
+
+    /** What RomM knows about one of its games, or null without an answer. */
+    suspend fun info(game: Game): GameInfo? {
+        infos[game.uri]?.let { return it }
+        val id = byUri[game.uri]?.id ?: return null
+        val server = romm ?: return null
+        return try {
+            withContext(Dispatchers.IO) { server.info(id) }?.also { infos[game.uri] = it }
+        } catch (e: IOException) {
+            null
         }
     }
 

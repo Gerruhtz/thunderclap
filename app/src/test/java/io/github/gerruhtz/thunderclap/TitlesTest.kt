@@ -37,6 +37,7 @@ class TitlesTest {
         assertTrue(sameTitle("Pokémon Ruby", "Pokemon: Ruby Version"))
         assertFalse(sameTitle("Super Mario Galaxy 2", "Super Mario Galaxy"))
         assertFalse(sameTitle("", "(USA)"))
+        assertTrue(sameTitle("Dragon Ball Fusions (USA) Decrypted", "Dragon Ball Fusions"))
     }
 
     @Test

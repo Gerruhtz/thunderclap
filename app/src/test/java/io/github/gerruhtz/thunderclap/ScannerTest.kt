@@ -81,6 +81,7 @@ class ScannerTest {
             "4171 - Mario & Luigi - Bowser's Inside Story (US)(M3)(XenoPhobia).nds" to "Mario & Luigi: Bowser's Inside Story",
             "Ocarina of Time (U) (V1.2) [!].z64" to "Ocarina of Time",
             "Shadow of the Colossus (USA).iso" to "Shadow of the Colossus",
+            "Dragon Ball Fusions (USA) Decrypted.cxi" to "Dragon Ball Fusions",
             "(USA).zip" to "(USA)",
         )
         expected.forEach { (name, title) -> assertEquals(title, cleanTitle(name)) }

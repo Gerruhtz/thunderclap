@@ -31,8 +31,8 @@ private const val SEARCH_LIMIT = 200
 private const val RESOURCES = "/assets/romm/resources/"
 
 /** The user's own RomM server. */
-class Romm(private val server: String, private val token: String) : ArtSource {
-    private class Entry(val fileName: String, val images: Map<Art, String>)
+class Romm(private val server: String, private val token: String) : ArtSource, InfoSource {
+    private class Entry(val fileName: String, val images: Map<Art, String>, val info: GameInfo)
 
     private val library: Map<String, TitleIndex<Entry>> by lazy { load() }
 
@@ -42,6 +42,13 @@ class Romm(private val server: String, private val token: String) : ArtSource {
 
     override fun open(game: Game, art: Art): InputStream? =
         library[game.consoleId]?.best(game.fileName)?.images?.get(art)?.let(::image)
+
+    override suspend fun info(games: List<Game>): Map<Game, GameInfo> = games.mapNotNull { game ->
+        library[game.consoleId]?.best(game.fileName)?.info?.let { game to it }
+    }.toMap()
+
+    /** Info about one game, without getting the whole library. */
+    fun info(id: Int): GameInfo? = httpGet("$server/api/roms/$id", token)?.let { rommInfo(json(it)) }
 
     /** Artwork for one game we know the number of, without getting the whole library. */
     fun artFor(remote: RemoteGame): ArtSource = object : ArtSource {
@@ -161,19 +168,26 @@ class Romm(private val server: String, private val token: String) : ArtSource {
     fun cancelUpload(upload: String) =
         httpSend("POST", "$server/api/roms/upload/$upload/cancel", token, ByteArray(0), emptyMap())
 
-    /** Looks for new files. Null when RomM is already scanning. */
+    /** Looks for new files, unless RomM is already scanning. Null when it won't say which scan that is. */
     fun startScan(platform: Platform): String? {
         val body = JSONObject().put("type", "quick").put("platforms", JSONArray(listOf(platform.id)))
         return try {
             parse { JSONObject(httpPost("$server/api/tasks/scan", body.toString(), token)).getString("task_id") }
         } catch (e: HttpException) {
-            if (e.status == 409) null else throw e
+            if (e.status == 409) runningScan() else throw e
         }
     }
 
-    fun isScanDone(task: String): Boolean {
-        val status = httpGet("$server/api/tasks/$task", token)?.let(::json)?.optString("status")
-        return status == null || status in listOf("finished", "failed", "stopped", "canceled")
+    private fun runningScan(): String? = array("$server/api/tasks/status")
+        .find { it.text("task_type") == "scan" && it.text("status") !in over }?.text("task_id")
+
+    /** How far a scan is, in percent, or null when it is over. */
+    fun scanProgress(task: String): Int? {
+        val json = httpGet("$server/api/tasks/$task", token)?.let(::json) ?: return null
+        if (json.text("status") in over) return null
+        val counts = json.optJSONObject("meta")?.optJSONObject("scan_stats") ?: return 0
+        val total = counts.optInt("total_roms")
+        return if (total > 0) (counts.optInt("scanned_roms") * 100 / total).coerceIn(0, 100) else 0
     }
 
     /** Every version of every save of these games that Thunderclap uploaded, and all states. */
@@ -259,7 +273,7 @@ class Romm(private val server: String, private val token: String) : ArtSource {
         val entries = mutableMapOf<String, MutableList<Entry>>()
         for (rom in roms("with_provider_metadata=true")) {
             val console = console(rom, "platform_fs_slug", "platform_slug") ?: continue
-            entries.getOrPut(console.id) { mutableListOf() } += Entry(rom.optString("fs_name_no_ext"), images(rom))
+            entries.getOrPut(console.id) { mutableListOf() } += Entry(rom.optString("fs_name_no_ext"), images(rom), rommInfo(rom))
         }
         ProbeLog.add("RomM has ${entries.values.sumOf { it.size }} games")
         return entries.mapValues { (_, list) -> TitleIndex(list) { it.fileName } }
@@ -295,6 +309,8 @@ class Romm(private val server: String, private val token: String) : ArtSource {
     }
 
     companion object {
+        /** What RomM says about a task that is no longer running. */
+        private val over = listOf(null, "finished", "failed", "stopped", "canceled")
         private val READ = listOf("roms.read", "platforms.read")
 
         /** Starts pairing. The user approves it in their browser. Asks for [access] on top of reading. */

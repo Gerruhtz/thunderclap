@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -26,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -77,7 +79,8 @@ private fun RommForm() {
         label = { Text("Server address") },
         placeholder = { Text("http://romm.local:8080") },
         singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+        keyboardActions = KeyboardActions(onGo = { if (address.isNotBlank()) Home.connectRomm(address) }),
     )
     Buttons(enabled = address.isNotBlank()) { Home.connectRomm(address) }
 }
@@ -94,7 +97,8 @@ private fun SteamGridDbForm() {
         label = { Text("API key") },
         singleLine = true,
         visualTransformation = PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
+        keyboardActions = KeyboardActions(onGo = { if (key.isNotBlank()) Home.connectSteamGridDb(key.trim()) }),
     )
     Buttons(enabled = key.isNotBlank()) { Home.connectSteamGridDb(key.trim()) }
 }
@@ -111,6 +115,7 @@ private fun RetroAchievementsForm() {
         modifier = Modifier.fillMaxWidth(),
         label = { Text("Username") },
         singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
     )
     OutlinedTextField(
         value = key,
@@ -119,7 +124,10 @@ private fun RetroAchievementsForm() {
         label = { Text("Web API key") },
         singleLine = true,
         visualTransformation = PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
+        keyboardActions = KeyboardActions(
+            onGo = { if (user.isNotBlank() && key.isNotBlank()) Home.connectRetroAchievements(user.trim(), key.trim()) },
+        ),
     )
     Buttons(enabled = user.isNotBlank() && key.isNotBlank()) { Home.connectRetroAchievements(user.trim(), key.trim()) }
 }

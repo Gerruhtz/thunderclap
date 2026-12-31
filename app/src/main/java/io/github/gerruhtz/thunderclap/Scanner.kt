@@ -101,6 +101,8 @@ private fun scanFolder(folder: Node, console: Console?, depth: Int): List<Game> 
 private val tags = Regex("""\s*(\([^)]*\)|\[[^\]]*])""")
 private val releaseNumber = Regex("""^\d{4} - """)
 private val underscoreArticle = Regex("""_ (The|A|An)\b""")
+/** What tools add to the name, which is not part of the title. */
+private val toolWords = Regex("""\s+(decrypted|encrypted|trimmed)$""", RegexOption.IGNORE_CASE)
 private val trailingArticle = Regex("""^(.+?), (The|A|An)( - .*)?$""")
 
 /** "Legend of Zelda, The - Oracle of Ages (USA).zip" becomes "The Legend of Zelda: Oracle of Ages". */
@@ -109,6 +111,8 @@ fun cleanTitle(fileName: String): String {
     val title = base
         .replace(tags, "")
         .replace(releaseNumber, "")
+        .trim()
+        .replace(toolWords, "")
         .replace(underscoreArticle, ", $1")
         .replace(trailingArticle, "$2 $1$3")
         .replaceFirst(" - ", ": ")

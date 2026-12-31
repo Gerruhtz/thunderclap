@@ -1,7 +1,9 @@
 package io.github.gerruhtz.thunderclap
 
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.SystemClock
@@ -44,8 +46,16 @@ enum class Source(val label: String) {
     Manual("Added manually"),
 }
 
+/** Games put together by what the user does with them. */
+enum class Collection(val label: String, val symbol: String) {
+    Recent("Recently played", "Recent"),
+    Favorites("Favorites", "★"),
+}
+
 sealed interface Page {
     data object Consoles : Page
+
+    data class Collected(val collection: Collection) : Page
 
     /** One console, or every game when [console] is null. */
     data class Games(val console: Console?) : Page
@@ -77,7 +87,7 @@ enum class Tab(val label: String, val home: Page) {
 
 val Page.tab: Tab
     get() = when (this) {
-        Page.Consoles, is Page.Games, is Page.Search -> Tab.Games
+        Page.Consoles, is Page.Games, is Page.Collected, is Page.Search -> Tab.Games
         Page.Apps -> Tab.Apps
         Page.Remote, is Page.RemoteGames -> Tab.RomM
         Page.Achievements, is Page.GameAchievements -> Tab.Achievements
@@ -85,7 +95,7 @@ val Page.tab: Tab
     }
 
 /** Pages with one game after another, which the top screen shows as a list. */
-val Page.isList: Boolean get() = this is Page.Games || this is Page.RemoteGames || this is Page.Search
+val Page.isList: Boolean get() = this is Page.Games || this is Page.Collected || this is Page.RemoteGames || this is Page.Search
 
 /** Pages both screens show as lines in a panel. */
 val Page.isPlainList: Boolean get() = this == Page.Settings || tab == Tab.Achievements
@@ -99,6 +109,10 @@ sealed interface Tile {
 
     data class AllGames(val count: Int) : Tile {
         override val key get() = "all"
+    }
+
+    data class OfCollection(val collection: Collection, val count: Int, val cover: Game) : Tile {
+        override val key get() = "collection:${collection.name}"
     }
 
     data class OfConsole(val console: Console, val count: Int, val cover: Game) : Tile {
@@ -180,6 +194,7 @@ object Home {
     /** How far left and right jump in a list of games. */
     private const val LIST_JUMP = 5
     private const val DOWNLOADS_AT_ONCE = 4
+    private const val INFO_AT_ONCE = 16
     private const val JINGLE_DELAY_MS = 700L
 
     /** How long RetroArch gets to either show itself or quit. */
@@ -187,12 +202,16 @@ object Home {
     private const val SAVES_DELAY_MS = 2000L
     private const val SAVES_INTERVAL_MS = 30_000L
     private const val SAVES_WAIT_MS = 4000L
+    private const val RECENT_GAMES = 30
+    private const val PROXY_PAGE = "https://github.com/misantronic/RAOfflineProxy/releases"
 
     private val scope = MainScope()
     private lateinit var context: Context
     private lateinit var store: LibraryStore
     private lateinit var artwork: Artwork
     private lateinit var jingles: Jingles
+    private lateinit var info: InfoLibrary
+    private var infoJob: Job? = null
     private var sources = emptyList<ArtSource>()
     private lateinit var remote: RemoteLibrary
 
@@ -205,7 +224,10 @@ object Home {
 
     private var games by mutableStateOf(emptyList<Game>())
     private var hasRoots by mutableStateOf(false)
-    private var lastPlayed by mutableStateOf<String?>(null)
+
+    /** The addresses of the games that were played, latest first. */
+    private var recent by mutableStateOf(emptyList<String>())
+    private var favorites by mutableStateOf(emptySet<String>())
     private var dockKeys by mutableStateOf(emptyList<String>())
     private var relaunch: Job? = null
     private var artworkJob: Job? = null
@@ -281,6 +303,7 @@ object Home {
     private var achievementsFrom: Page = Page.Achievements
     private lateinit var proxy: OfflineProxy
     private var proxyStatus by mutableStateOf<ProxyStatus?>(null)
+    private var proxyInstalled by mutableStateOf(false)
     private lateinit var saves: SaveSync
     private var savesJob: Job? = null
     private var savesChecked = 0L
@@ -302,6 +325,7 @@ object Home {
         store = LibraryStore(context)
         artwork = Artwork(context)
         jingles = Jingles(context)
+        info = InfoLibrary(context)
         saves = SaveSync(context, store)
         achievements = AchievementLibrary(scope, context)
         proxy = OfflineProxy(context)
@@ -310,7 +334,8 @@ object Home {
         loadSources()
         scope.launch { followJingles() }
         hasRoots = store.roots().isNotEmpty()
-        lastPlayed = store.lastPlayed()
+        recent = store.recent()
+        favorites = store.favorites()
         dockKeys = store.dock()
         layout = store.layout()
         theme = store.theme()
@@ -327,23 +352,8 @@ object Home {
 
     val tiles: List<Tile> by derivedStateOf {
         when (val page = page) {
-            Page.Consoles -> buildList {
-                games.find { it.uri == lastPlayed }?.let { add(Tile.LastPlayed(it)) }
-                if (games.isNotEmpty()) add(Tile.AllGames(games.size))
-                val byConsole = games.groupBy { it.consoleId }
-                for (console in consoles) {
-                    val owned = byConsole[console.id] ?: continue
-                    add(Tile.OfConsole(console, owned.size, owned.first()))
-                }
-                // The top screen has tabs for these.
-                if (browsingOnBottom) {
-                    if (achievements.connected) add(Tile.Achievements)
-                    if (remote.romm != null) add(Tile.Remote)
-                    add(Tile.AllApps)
-                    add(Tile.Settings)
-                }
-                if (!hasRoots) add(Tile.AddFolder)
-            }
+            Page.Consoles -> startTiles()
+            is Page.Collected -> collected(page.collection).map { Tile.OfGame(it) }
             is Page.Games -> games.filter { page.console == null || it.consoleId == page.console.id }.map { Tile.OfGame(it) }
             Page.Apps -> apps.map { Tile.OfApp(it) }
             Page.Remote -> remote.platforms.map { Tile.OfPlatform(it) }
@@ -356,6 +366,46 @@ object Home {
         }
     }
 
+    private fun startTiles(): List<Tile> = buildList {
+        val played = collected(Collection.Recent)
+        played.firstOrNull()?.let { add(Tile.LastPlayed(it)) }
+        // One game is what the tile before this shows already.
+        if (played.size > 1) add(Tile.OfCollection(Collection.Recent, played.size, played[1]))
+        collected(Collection.Favorites).let {
+            if (it.isNotEmpty()) add(Tile.OfCollection(Collection.Favorites, it.size, it.first()))
+        }
+        if (games.isNotEmpty()) add(Tile.AllGames(games.size))
+        val byConsole = games.groupBy { it.consoleId }
+        for (console in consoles) {
+            val owned = byConsole[console.id] ?: continue
+            add(Tile.OfConsole(console, owned.size, owned.first()))
+        }
+        // The top screen has tabs for these.
+        if (browsingOnBottom) {
+            if (achievements.connected) add(Tile.Achievements)
+            if (remote.romm != null) add(Tile.Remote)
+            add(Tile.AllApps)
+            add(Tile.Settings)
+        }
+        if (!hasRoots) add(Tile.AddFolder)
+    }
+
+    private val gamesByUri by derivedStateOf { games.associateBy { it.uri } }
+
+    /** Leaves out games that are gone, without forgetting them, as they may come back. */
+    private fun collected(collection: Collection): List<Game> = when (collection) {
+        Collection.Recent -> recent.mapNotNull { gamesByUri[it] }
+        Collection.Favorites -> games.filter { it.uri in favorites }
+    }
+
+    /** Runs [change], which can add tiles to the start page, and keeps the same tile selected there. */
+    private fun keepingStartTile(change: () -> Unit) {
+        val key = startTiles().getOrNull(selections[Page.Consoles] ?: 0)?.key
+        change()
+        val index = startTiles().indexOfFirst { it.key == key }
+        if (index >= 0) selections[Page.Consoles] = index
+    }
+
     /** Why the page is empty. */
     val emptyReason: String?
         get() = when {
@@ -363,6 +413,7 @@ object Home {
             page.tab == Tab.RomM -> remote.status
             page.tab == Tab.Achievements -> achievements.status
             page is Page.Search -> remote.status ?: "Nothing found"
+            page is Page.Collected -> "Nothing here yet"
             page.tab == Tab.Games && progress == null -> "No games found"
             else -> null
         }
@@ -442,7 +493,11 @@ object Home {
             DownloadState.Waiting, is DownloadState.Busy -> "…"
             is DownloadState.Running -> "${state.percent}%"
             is DownloadState.Failed -> "!"
-            null -> if (tile is Tile.OfRemote && localCopy(tile.remote) != null) "✓" else null
+            null -> when {
+                tile is Tile.OfRemote && localCopy(tile.remote) != null -> "✓"
+                tile is Tile.OfGame && game.uri in favorites -> Collection.Favorites.symbol
+                else -> null
+            }
         }
     }
 
@@ -475,6 +530,13 @@ object Home {
         return artwork.find(game, art)
     }
 
+    fun info(game: Game): GameInfo? {
+        imagesFound // Info comes along with the images.
+        return info.find(game)
+    }
+
+    suspend fun remoteInfo(game: Game): GameInfo? = remote.info(game)
+
     fun select(index: Int) {
         message = null
         selections[page] = index
@@ -506,7 +568,7 @@ object Home {
     }
 
     private fun jumpLetter(forward: Boolean) {
-        if (menu != null || !page.isList || tiles.isEmpty()) return
+        if (menu != null || !page.isList || page == Page.Collected(Collection.Recent) || tiles.isEmpty()) return
         select(letterJump(tiles.map { it.game?.title.orEmpty() }, selection, forward))
     }
 
@@ -535,6 +597,7 @@ object Home {
             is Tile.LastPlayed -> play(activity, tile.game)
             is Tile.AllGames -> page = Page.Games(null)
             is Tile.OfConsole -> page = Page.Games(tile.console)
+            is Tile.OfCollection -> page = Page.Collected(tile.collection)
             is Tile.OfGame -> play(activity, tile.game)
             is Tile.OfRemote -> {
                 val local = localCopy(tile.remote)
@@ -622,12 +685,38 @@ object Home {
         )
     }
 
-    /** Null without RAOfflineProxy. */
+    /** Null for those who have no use for it. */
     private fun proxyItem(): MenuItem? {
-        val status = proxyStatus ?: return null
+        val status = proxyStatus
+        if (status == null) {
+            if (!achievements.connected) return null
+            return MenuItem(if (proxyInstalled) "Update RAOfflineProxy" else "Get offline achievements") { openProxyMenu() }
+        }
         return MenuItem("Offline achievements: ${status.label}", checked = status.running) { activity ->
             if (proxy.mayControl) switchProxy(!status.running) else activity.askToControlProxy()
         }
+    }
+
+    private fun openProxyMenu() {
+        menuSelection = 0
+        menu = Menu(
+            if (proxyInstalled) {
+                "This version of RAOfflineProxy doesn't answer Thunderclap. Get a newer one?"
+            } else {
+                "RAOfflineProxy keeps achievements you earn offline, and sends them once you're online. It is a separate, free app. " +
+                    "After installing it, open it once to choose your emulators."
+            },
+            listOf(
+                MenuItem("Open its download page") {
+                    try {
+                        it.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PROXY_PAGE)))
+                    } catch (e: ActivityNotFoundException) {
+                        message = "There is no browser to open $PROXY_PAGE"
+                    }
+                },
+                MenuItem("Cancel") {},
+            ),
+        )
     }
 
     fun onProxyAnswer(allowed: Boolean) {
@@ -644,7 +733,11 @@ object Home {
     }
 
     private fun refreshProxy() {
-        scope.launch { proxyStatus = withContext(Dispatchers.IO) { if (proxy.isInstalled) proxy.status() else null } }
+        scope.launch {
+            val installed = proxy.isInstalled
+            proxyStatus = withContext(Dispatchers.IO) { if (installed) proxy.status() else null }
+            proxyInstalled = installed
+        }
     }
 
     fun startSearch() {
@@ -783,6 +876,7 @@ object Home {
             val failed = withContext(Dispatchers.IO) { artwork.fetch(game, from, replace = false) }
             for ((source, error) in failed) ProbeLog.add("${source.name} failed: ${error.message}")
             imagesFound++
+            getInfo()
         }
     }
 
@@ -947,11 +1041,10 @@ object Home {
         message = launchGame(activity, game, emulator)
         relaunch?.cancel()
         if (message != null) return
-        store.setLastPlayed(game)
-        val hadLastPlayed = games.any { it.uri == lastPlayed }
-        lastPlayed = game.uri
-        // The new tile pushes the others along, so keep the same one selected.
-        if (!hadLastPlayed) selections[Page.Consoles] = (selections[Page.Consoles] ?: 0) + 1
+        keepingStartTile { recent = (listOf(game.uri) + (recent - game.uri)).take(RECENT_GAMES) }
+        store.setRecent(recent)
+        // It is now the first one there.
+        selections[Page.Collected(Collection.Recent)] = 0
         if (emulator.quitsWhenSwitching) {
             relaunch = scope.launch {
                 delay(QUIT_CHECK_MS)
@@ -1025,7 +1118,11 @@ object Home {
             },
             MenuItem("Scan for games") { rescan() },
             MenuItem("Add ROM folder") { it.pickFolder() },
-            MenuItem("Get missing artwork") { getArtwork(retry = true) },
+            MenuItem("Get missing artwork and info") {
+                getArtwork(retry = true)
+                info.forgetMissing(games)
+                getInfo()
+            },
             accountItem(Account.RomM),
         ) + listOfNotNull(
             if (remote.romm == null) null else MenuItem("Sync saves with RomM", checked = savesReady && store.saveFolders().isNotEmpty()) { openSavesMenu() },
@@ -1055,7 +1152,7 @@ object Home {
         val installed = installedEmulators(context, game.consoleId)
         return Menu(
             game.title,
-            listOf(MenuItem("Play") { play(it, game) }) + achievementItems(game) + moveItems(game) + saveItems(game) + jingleItems(game) +
+            listOf(MenuItem("Play") { play(it, game) }, favoriteItem(game)) + achievementItems(game) + moveItems(game) + saveItems(game) + jingleItems(game) +
                 installed.map { emulator ->
                     MenuItem("This game: ${emulator.name}", emulator == current) {
                         store.chooseForGame(game, emulator)
@@ -1069,6 +1166,14 @@ object Home {
                     }
                 },
         )
+    }
+
+    private fun favoriteItem(game: Game): MenuItem {
+        val isFavorite = game.uri in favorites
+        return MenuItem("Favorite", checked = isFavorite) {
+            keepingStartTile { favorites = if (isFavorite) favorites - game.uri else favorites + game.uri }
+            store.setFavorites(favorites)
+        }
     }
 
     /** The user closed the folder picker, so forget the download that needed it. */
@@ -1098,7 +1203,15 @@ object Home {
 
     /** One at a time, as a finished download also scans. */
     private suspend fun scan() = scanning.withLock {
-        games = withContext(Dispatchers.IO) { store.rescan() }
+        val before = gamesByUri
+        games = withContext(Dispatchers.IO) {
+            val found = store.rescan()
+            // With another title, we may find what we didn't before.
+            val renamed = found.filter { game -> before[game.uri].let { it != null && it.title != game.title } }
+            artwork.forgetMissing(renamed)
+            info.forgetMissing(renamed)
+            found
+        }
     }
 
     private fun rescan(quiet: Boolean = false) {
@@ -1115,7 +1228,10 @@ object Home {
             } finally {
                 progress = null
             }
-            if (canDownload()) getArtwork(retry = false)
+            if (canDownload()) {
+                getArtwork(retry = false)
+                getInfo()
+            }
             remote.refreshCatalog(force = !quiet)
             syncSaves(quiet = true)
         }
@@ -1166,6 +1282,35 @@ object Home {
         }
     }
 
+    /** Gets info on games we have none of, or with [replace] RomM's version of everything. */
+    private fun getInfo(replace: Boolean = false) {
+        val earlier = infoJob
+        if (replace) earlier?.cancel()
+        infoJob = scope.launch {
+            // It asks slowly, so don't throw away what it is waiting for.
+            earlier?.join()
+            artworkJob?.join()
+            val romm = listOfNotNull(remote.romm)
+            // What RomM knows goes first, also where we have something already.
+            if (replace && romm.isNotEmpty()) lookUp(games, romm, all = false)
+            lookUp(withContext(Dispatchers.IO) { info.incomplete(games) }, romm + Wikipedia(), all = true)
+        }
+    }
+
+    /** Doesn't show its progress, as it can take minutes. */
+    private suspend fun lookUp(todo: List<Game>, sources: List<InfoSource>, all: Boolean) {
+        if (todo.isEmpty()) return
+        var active = sources
+        for (batch in todo.chunked(INFO_AT_ONCE)) {
+            val failed = withContext(Dispatchers.IO) { info.fetch(batch, active, all && active.size == sources.size) }
+            for ((source, error) in failed) ProbeLog.add("No info from ${source.name}: ${error.message}")
+            active = active - failed.keys
+            imagesFound++
+            if (active.isEmpty()) return
+        }
+        ProbeLog.add("Info: looked up ${todo.size} games, now have ${games.count { info.find(it) != null }} of ${games.size}")
+    }
+
     /** Uses the accounts the user has connected, best source first. */
     private fun loadSources() {
         val romm = store.login(Account.RomM)?.let { (server, token) -> Romm(server, token) }
@@ -1205,6 +1350,7 @@ object Home {
                     return@launch
                 }
                 getArtwork(retry = true, from = listOfNotNull(remote.romm))
+                getInfo(replace = true)
             } catch (e: IOException) {
                 ProbeLog.add("RomM pairing failed: ${e.message}")
                 pairing = null
@@ -1268,7 +1414,7 @@ object Home {
     /** Plays the selected game's jingle once the selection rests. */
     private suspend fun followJingles() {
         snapshotFlow {
-            val game = if (jinglesOn && topShowing && page is Page.Games) selected?.game else null
+            val game = if (jinglesOn && topShowing && (page is Page.Games || page is Page.Collected)) selected?.game else null
             game to jingleChoices
         }.distinctUntilChanged().collectLatest { (game, _) ->
             jingles.stop()

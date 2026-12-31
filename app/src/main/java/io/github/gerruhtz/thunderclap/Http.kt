@@ -7,7 +7,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
 
-class HttpException(val status: Int, val body: String) : IOException("Server answered $status")
+/** [retryAfter] is how many seconds the server wants us to wait, if it says so. */
+class HttpException(val status: Int, val body: String, val retryAfter: Int? = null) : IOException("Server answered $status")
 
 /** Opens [url], or returns null when the server says there is no such thing. */
 fun httpGet(url: String, token: String? = null): InputStream? = try {
@@ -83,7 +84,7 @@ private fun connect(url: String, token: String?, prepare: HttpURLConnection.() -
         if (token != null) setRequestProperty("Authorization", "Bearer $token")
         prepare()
         if (responseCode !in 200..299) {
-            throw HttpException(responseCode, errorStream?.use { it.readBytes().decodeToString() }.orEmpty())
+            throw HttpException(responseCode, errorStream?.use { it.readBytes().decodeToString() }.orEmpty(), getHeaderField("Retry-After")?.toIntOrNull())
         }
         this
     }

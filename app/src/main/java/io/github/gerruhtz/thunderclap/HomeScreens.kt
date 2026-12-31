@@ -13,11 +13,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -33,9 +35,11 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -101,6 +105,7 @@ private fun Tile.label(): String = when (this) {
     is Tile.LastPlayed -> game.title
     is Tile.AllGames -> "All games"
     is Tile.OfConsole -> console.name
+    is Tile.OfCollection -> collection.label
     is Tile.OfGame -> game.title
     is Tile.OfApp -> app.label
     Tile.Remote -> "RomM"
@@ -152,7 +157,7 @@ private fun Scenery(soft: Boolean) {
         value = tile
     }
     Crossfade(shown, animationSpec = tween(SCENERY_FADE_MS), label = "scenery") { current ->
-        val game = current?.game ?: (current as? Tile.OfConsole)?.cover
+        val game = current?.game ?: (current as? Tile.OfConsole)?.cover ?: (current as? Tile.OfCollection)?.cover
         Box(Modifier.fillMaxSize().background(palette.background)) {
             if (game != null) Backdrop(game, soft) else Lights(current?.color() ?: Slate)
         }
@@ -333,6 +338,7 @@ private fun TilesPage(activity: HomeActivity) {
             is Tile.LastPlayed -> "Last played"
             is Tile.AllGames -> games(tile.count)
             is Tile.OfConsole -> games(tile.count)
+            is Tile.OfCollection -> games(tile.count)
             is Tile.OfPlatform -> games(tile.platform.count)
             Tile.Remote -> Home.downloadSummary ?: "Games on your server"
             else -> null
@@ -462,6 +468,10 @@ private fun TileCard(tile: Tile, selected: Boolean, modifier: Modifier) {
                     GameImage(tile.cover, Art.Box, Art.Screen, SMALL, Modifier.fillMaxSize(), alpha = 0.35f)
                     Symbol(tile.console.short)
                 }
+                is Tile.OfCollection -> {
+                    GameImage(tile.cover, Art.Box, Art.Screen, SMALL, Modifier.fillMaxSize(), alpha = 0.35f)
+                    Symbol(tile.collection.symbol)
+                }
                 is Tile.OfGame -> {
                     GameImage(tile.game, Art.Box, Art.Screen, SMALL, Modifier.fillMaxSize())
                     Home.mark(tile)?.let { Mark(it, Modifier.align(Alignment.TopEnd)) }
@@ -570,6 +580,7 @@ private fun GamesPage(activity: HomeActivity) {
                 title = when (page) {
                     is Page.RemoteGames -> "RomM  ·  $title"
                     is Page.Search -> "Search: ${page.query}"
+                    is Page.Collected -> page.collection.label
                     else -> title
                 },
                 hints = listOf(
@@ -578,7 +589,7 @@ private fun GamesPage(activity: HomeActivity) {
                     "X" to "Search",
                     "L2 R2" to "Letter",
                     "B" to "Back",
-                ),
+                ).filter { it.first != "L2 R2" || page != Page.Collected(Collection.Recent) },
             )
         }
     }
@@ -691,7 +702,59 @@ private fun ColumnScope.GameDetails(activity: HomeActivity, tile: Tile, game: Ga
         color = palette.soft,
         style = MaterialTheme.typography.bodyMedium,
     )
+    val info = gameInfo(game)
+    if (info != null && info.facts.isNotEmpty()) {
+        Text(
+            text = info.facts,
+            color = palette.soft,
+            style = MaterialTheme.typography.bodySmall,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+    // The bottom screen shows all of it, unless it is used for something else.
+    if (info?.summary != null && (Home.browsingOnBottom || Home.bottomScreens == 0)) {
+        Text(
+            text = info.summary,
+            modifier = Modifier.widthIn(max = 640.dp),
+            color = palette.text,
+            style = MaterialTheme.typography.bodySmall,
+            textAlign = TextAlign.Center,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
     Home.source(tile)?.let { SourceLabel(it) }
+}
+
+/** Games on RomM get theirs when it is needed. */
+@Composable
+private fun gameInfo(game: Game): GameInfo? {
+    if (!game.isRemote) return Home.info(game)
+    return key(game.uri) {
+        produceState<GameInfo?>(null) {
+            delay(COVER_DELAY_MS)
+            value = Home.remoteInfo(game)
+        }.value
+    }
+}
+
+/** What the game is about, which scrolls when it is long. */
+@Composable
+private fun Summary(info: GameInfo) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 132.dp)
+            .glass(PanelShape, solid = 0.35f)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(info.summary.orEmpty(), color = palette.text, style = MaterialTheme.typography.bodyMedium)
+        Text("From ${info.source}", color = palette.soft, style = MaterialTheme.typography.labelSmall)
+    }
 }
 
 /** Yellow for RomM and glass for manual, so you see the difference at a glance. */
@@ -737,7 +800,7 @@ fun PreviewScreen(activity: HomeActivity) {
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center,
                 )
-                val count = (tile as? Tile.OfConsole)?.count ?: (tile as? Tile.OfPlatform)?.platform?.count
+                val count = (tile as? Tile.OfConsole)?.count ?: (tile as? Tile.OfCollection)?.count ?: (tile as? Tile.OfPlatform)?.platform?.count
                 if (count != null) {
                     Text(games(count), color = palette.soft, style = MaterialTheme.typography.titleLarge)
                 }
@@ -772,6 +835,11 @@ fun CompanionScreen(activity: HomeActivity) {
                         textAlign = TextAlign.Center,
                     )
                 }
+            }
+            val info = game?.let { gameInfo(it) }
+            if (info?.summary != null && !Home.drawerOpen) {
+                Spacer(Modifier.height(10.dp))
+                key(game.uri) { Summary(info) }
             }
             Dock(activity)
         }

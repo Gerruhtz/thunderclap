@@ -34,6 +34,11 @@ class Artwork(context: Context) {
             Art.entries.any { art -> file(game, art).let { !it.exists() || (retry && it.length() == 0L) } }
     }
 
+    /** Looks again for these games next time, for the images we didn't find. */
+    fun forgetMissing(games: List<Game>) = games.forEach { game ->
+        Art.entries.map { file(game, it) }.forEach { if (it.exists() && it.length() == 0L) it.delete() }
+    }
+
     /**
      * Gets what is missing from the first of [sources] that has it, or with
      * [replace] also images we already have. Returns the sources that failed.

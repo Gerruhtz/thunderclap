@@ -5,7 +5,7 @@ import java.text.Normalizer
 private val tagPattern = Regex("""\(([^)]*)\)|\[[^\]]*]""")
 
 /** Words that differ between names of the same game, as in "Legend of Zelda, The". */
-private val fillers = setOf("the", "a", "an", "and", "version")
+private val fillers = setOf("the", "a", "an", "and", "version", "decrypted", "encrypted", "trimmed")
 
 private val numerals = mapOf(
     "ii" to "2", "iii" to "3", "iv" to "4", "v" to "5", "vi" to "6", "vii" to "7", "viii" to "8", "ix" to "9",

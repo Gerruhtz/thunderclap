@@ -144,9 +144,16 @@ class LibraryStore(private val context: Context) {
             .remove("game:${game.uri}")
             .apply()
 
-    fun lastPlayed(): String? = choices.getString("lastPlayed", null)
+    /** The addresses of the games that were played, latest first. */
+    fun recent(): List<String> = lines("recent") ?: listOfNotNull(choices.getString("lastPlayed", null))
 
-    fun setLastPlayed(game: Game) = choices.edit().putString("lastPlayed", game.uri).apply()
+    fun setRecent(games: List<String>) = choices.edit().putString("recent", games.joinToString("\n")).apply()
+
+    fun favorites(): Set<String> = lines("favorites").orEmpty().toSet()
+
+    fun setFavorites(games: Set<String>) = choices.edit().putString("favorites", games.joinToString("\n")).apply()
+
+    private fun lines(key: String): List<String>? = choices.getString(key, null)?.split('\n')?.filter { it.isNotEmpty() }
 
     fun layout(): Layout =
         Layout.entries.find { it.name == choices.getString("layout", null) } ?: Layout.BrowseOnTop
@@ -193,7 +200,7 @@ class LibraryStore(private val context: Context) {
         ?: UUID.randomUUID().toString().also { accounts.edit().putString("device", it).apply() }
 
     /** Apps in the bottom screen's dock, in the order they were added. */
-    fun dock(): List<String> = choices.getString("dock", null)?.split('\n')?.filter { it.isNotEmpty() }.orEmpty()
+    fun dock(): List<String> = lines("dock").orEmpty()
 
     fun setDock(components: List<String>) = choices.edit().putString("dock", components.joinToString("\n")).apply()
 

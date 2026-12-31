@@ -97,7 +97,7 @@ class Mover(private val context: Context, private val beforeDelete: suspend (Int
                 deleteSetIfSame(romm, parts, now, report)
                 return
             }
-            scan(romm, platform)
+            scan(romm, platform, report)
             delay(TRY_AGAIN_MS * attempt)
         }
         throw DownloadRefused("RomM didn't add the whole game, so it stays here")
@@ -200,18 +200,21 @@ class Mover(private val context: Context, private val beforeDelete: suspend (Int
     private suspend fun waitUntilAdded(romm: Romm, platform: Platform, game: Game, report: (DownloadState) -> Unit): Int {
         report(DownloadState.Busy("RomM is adding it"))
         repeat(TRIES) { attempt ->
-            scan(romm, platform)
+            scan(romm, platform, report)
             persist { romm.find(platform, game) }?.let { return it }
             delay(TRY_AGAIN_MS * (attempt + 1))
         }
         throw DownloadRefused("RomM didn't add the game, so it stays here")
     }
 
-    private suspend fun scan(romm: Romm, platform: Platform) {
-        // Null when another scan is running, which may find it as well.
+    /** When another scan is running, waits for that one, which may find the game as well. */
+    private suspend fun scan(romm: Romm, platform: Platform, report: (DownloadState) -> Unit) {
         val scan = persist { romm.startScan(platform) } ?: return
-        var checks = 0
-        while (checks++ < SCAN_CHECKS && !persist { romm.isScanDone(scan) }) delay(SCAN_CHECK_MS)
+        repeat(SCAN_CHECKS) {
+            val percent = persist { romm.scanProgress(scan) } ?: return
+            report(DownloadState.Busy("RomM is adding it, $percent%"))
+            delay(SCAN_CHECK_MS)
+        }
     }
 
     private suspend fun checksum(input: InputStream, size: Long, report: (DownloadState) -> Unit): String = withContext(Dispatchers.IO) {

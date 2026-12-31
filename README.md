@@ -18,7 +18,8 @@ Optional, with your own accounts:
 - [SteamGridDB](https://www.steamgriddb.com): more artwork
 
 Other artwork comes from [libretro's thumbnail
-library](https://thumbnails.libretro.com), which is sent the names of your games.
+library](https://thumbnails.libretro.com), and descriptions RomM doesn't have come
+from [Wikipedia](https://en.wikipedia.org). Both are sent the names of your games.
 See [REQUIREMENTS.md](REQUIREMENTS.md) for what is planned.
 
 ## Getting a build

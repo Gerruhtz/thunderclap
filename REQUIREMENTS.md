@@ -34,6 +34,7 @@ version yet.
 - Consoles are recognized by the usual folder names (`snes`, `gba`), with file
   extensions as a fallback.
 - Group them automatically into a smart folder per console.
+- Also smart folders for recently played games and favorites, once there are any.
 
 ### Emulators
 
@@ -46,11 +47,12 @@ version yet.
 
 ### Metadata and artwork
 
-- Scrape game metadata.
+- Scrape game metadata: description, year, genre, number of players and developer.
 - Scrape artwork, including hero art.
 - Must work without a RomM server. When one is connected, its artwork and
   metadata come first and other sources only fill the gaps.
-- Sources, in order: RomM, SteamGridDB (own free key), libretro (no account).
+- Artwork, in order: RomM, SteamGridDB (own free key), libretro (no account).
+- Metadata, in order: RomM, Wikipedia (no account).
 - Optional jingles for the selected game, downloaded from Cocoon Community
   Jingles. Never bundled, as they are not ours to pass on.
 
@@ -100,5 +102,4 @@ Findings (2026-12-31):
 
 ## Open questions
 
-- **Smart folders:** only per console, or also favorites, recently played and
-  custom rules?
+- **Smart folders:** also with custom rules?
