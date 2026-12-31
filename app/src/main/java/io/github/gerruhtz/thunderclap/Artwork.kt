@@ -76,7 +76,7 @@ class Artwork(context: Context) {
         }
     }
 
-    /** The server can't find names with plain brackets, which Android leaves alone. */
+    /** The server can't find some names with plain brackets, which Android leaves alone. */
     private fun encode(part: String) = Uri.encode(part).replace("(", "%28").replace(")", "%29")
 
     private companion object {

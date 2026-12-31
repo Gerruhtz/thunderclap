@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -345,14 +346,18 @@ private fun ColumnScope.GameDetails(activity: HomeActivity, game: Game) {
         modifier = Modifier.weight(1f, fill = false).clickable { Home.activate(activity) },
         contentAlignment = Alignment.Center,
     ) {
-        GameImage(
-            game,
-            Art.Box,
-            Art.Screen,
-            LARGE,
-            Modifier.clip(RoundedCornerShape(8.dp)),
-            scale = ContentScale.Fit,
-        )
+        val image = rememberImage(Home.image(game, Art.Box) ?: Home.image(game, Art.Screen), LARGE)
+        if (image != null) {
+            Image(
+                bitmap = image,
+                contentDescription = null,
+                // As large as fits, with the rounded corners on the image itself.
+                modifier = Modifier
+                    .aspectRatio(image.width.toFloat() / image.height)
+                    .clip(RoundedCornerShape(8.dp)),
+                contentScale = ContentScale.Fit,
+            )
+        }
     }
     Text(
         text = game.title,
