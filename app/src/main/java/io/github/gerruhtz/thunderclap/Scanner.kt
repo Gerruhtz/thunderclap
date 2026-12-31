@@ -29,7 +29,18 @@ private val skippedFolders = setOf("savedata", "ppsspp_state", "cheats", "textur
 fun scan(roots: List<Node>): List<Game> =
     roots.flatMap { scanFolder(it, consoleForFolder(it.name), 0) }
         .distinctBy { it.uri }
+        .let(::tellApart)
         .sortedBy { it.title.lowercase() }
+
+/** Adds the region and version to games that would otherwise look the same. */
+private fun tellApart(games: List<Game>): List<Game> {
+    val copies = games.groupingBy { it.consoleId to it.title }.eachCount()
+    return games.map { game ->
+        if (copies.getValue(game.consoleId to game.title) == 1) return@map game
+        val details = tags.findAll(game.fileName).joinToString(" ") { it.value.trim() }
+        game.copy(title = "${game.title} $details".trim())
+    }
+}
 
 /** With no known [console], subfolder names and then file extensions decide. */
 private fun scanFolder(folder: Node, console: Console?, depth: Int): List<Game> {

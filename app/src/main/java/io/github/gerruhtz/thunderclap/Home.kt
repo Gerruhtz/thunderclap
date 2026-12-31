@@ -65,6 +65,8 @@ object Home {
 
     private var games by mutableStateOf(emptyList<Game>())
     private var apps by mutableStateOf(emptyList<AppEntry>())
+    /** Goes up when an emulator is chosen, so the screens show the new one. */
+    private var choicesMade by mutableIntStateOf(0)
     private var hasRoots by mutableStateOf(false)
     private var relaunch: Job? = null
     private val selections = mutableStateMapOf<Page, Int>()
@@ -97,7 +99,7 @@ object Home {
         hasRoots = store.roots().isNotEmpty()
         scope.launch {
             games = withContext(Dispatchers.IO) { store.load() }
-            if (games.isEmpty() && hasRoots) rescan()
+            if (hasRoots) rescan(quiet = true)
         }
         refreshApps()
     }
@@ -120,7 +122,10 @@ object Home {
 
     val selected: Tile? get() = tiles.getOrNull(selection)
 
-    fun emulatorName(game: Game): String = store.emulatorFor(game)?.name ?: "No emulator installed"
+    fun emulatorName(game: Game): String {
+        choicesMade // Read so that Compose updates the name after a choice.
+        return store.emulatorFor(game)?.name ?: "No emulator installed"
+    }
 
     fun select(index: Int) {
         message = null
@@ -257,10 +262,16 @@ object Home {
             game.title,
             listOf(MenuItem("Play") { play(it, game) }) +
                 installed.map { emulator ->
-                    MenuItem("This game: ${emulator.name}", emulator == current) { store.chooseForGame(game, emulator) }
+                    MenuItem("This game: ${emulator.name}", emulator == current) {
+                        store.chooseForGame(game, emulator)
+                        choicesMade++
+                    }
                 } +
                 installed.map { emulator ->
-                    MenuItem("All $console: ${emulator.name}") { store.chooseForConsole(game, emulator) }
+                    MenuItem("All $console: ${emulator.name}") {
+                        store.chooseForConsole(game, emulator)
+                        choicesMade++
+                    }
                 },
         )
     }
@@ -271,13 +282,13 @@ object Home {
         rescan()
     }
 
-    private fun rescan() {
+    private fun rescan(quiet: Boolean = false) {
         if (scanning) return
         scanning = true
         scope.launch {
             try {
                 games = withContext(Dispatchers.IO) { store.rescan() }
-                message = "Found ${games.size} games"
+                if (!quiet) message = "Found ${games.size} games"
                 ProbeLog.add("Found ${games.size} games: ${games.groupingBy { it.consoleId }.eachCount()}")
             } catch (e: SecurityException) {
                 message = "Can't read a ROM folder. Add it again."

@@ -64,6 +64,15 @@ class ScannerTest {
     }
 
     @Test
+    fun `copies of a game show their region and version`() {
+        val root = folder("n64", file("Ocarina (USA).z64"), file("Ocarina (U) (V1.2) [!].z64"), file("Mario (USA).z64"))
+        assertEquals(
+            listOf("Mario", "Ocarina (U) (V1.2) [!]", "Ocarina (USA)"),
+            scan(listOf(root)).map { it.title },
+        )
+    }
+
+    @Test
     fun `titles are cleaned up`() {
         val expected = mapOf(
             "Legend of Zelda, The - Oracle of Ages (USA, Australia).zip" to "The Legend of Zelda: Oracle of Ages",
