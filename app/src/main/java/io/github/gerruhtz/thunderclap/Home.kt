@@ -466,14 +466,14 @@ object Home {
     private fun canDownload(): Boolean = context.getSystemService(ConnectivityManager::class.java)
         .let { it.activeNetwork != null && !it.isActiveNetworkMetered }
 
-    /** Gets missing artwork, or when [from] is given, that source's version of everything. */
-    private fun getArtwork(retry: Boolean, from: ArtSource? = null) {
+    /** Gets missing artwork, or when [from] is given, those sources' version of everything. */
+    private fun getArtwork(retry: Boolean, from: List<ArtSource>? = null) {
         if (artworkJob?.isActive == true && from == null) return
         artworkJob?.cancel()
         artworkJob = scope.launch {
-            var active = if (from != null) listOf(from) else sources
+            var active = from ?: sources
             val todo = withContext(Dispatchers.IO) {
-                if (from != null) games.filter { from.covers(it.consoleId) } else artwork.incomplete(games, active, retry)
+                if (from != null) games else artwork.incomplete(games, active, retry)
             }
             if (todo.isEmpty()) {
                 if (retry) message = "All games have artwork"
@@ -511,8 +511,7 @@ object Home {
     private fun loadSources() {
         romm = store.login(Account.RomM)?.let { (server, token) -> Romm(server, token) }
         val steamGridDb = store.login(Account.SteamGridDB)?.let { (key, _) -> SteamGridDb(key) }
-        // Libretro has the original boxes, so it goes before SteamGridDB's fan-made covers.
-        sources = listOfNotNull(romm, Libretro(), steamGridDb)
+        sources = listOfNotNull(romm, steamGridDb, Libretro())
     }
 
     fun connectRomm(address: String) {
@@ -529,7 +528,7 @@ object Home {
                     token = withContext(Dispatchers.IO) { Romm.token(started) }
                 }
                 finishConnecting(Account.RomM, started.server to token)
-                getArtwork(retry = true, from = romm)
+                getArtwork(retry = true, from = listOfNotNull(romm))
             } catch (e: IOException) {
                 ProbeLog.add("RomM pairing failed: ${e.message}")
                 pairing = null
@@ -547,7 +546,8 @@ object Home {
             try {
                 withContext(Dispatchers.IO) { SteamGridDb(key).check() }
                 finishConnecting(Account.SteamGridDB, key to "")
-                getArtwork(retry = true)
+                // Replaces libretro's images, but not those from RomM.
+                getArtwork(retry = true, from = sources.filter { it !is Libretro })
             } catch (e: IOException) {
                 message = "Couldn't connect: ${e.message}"
             }
