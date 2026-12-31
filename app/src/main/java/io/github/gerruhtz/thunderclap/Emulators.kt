@@ -115,6 +115,9 @@ private fun pathOf(uri: Uri): String? {
     return if (volume == "primary") "/storage/emulated/0/$path" else "/storage/$volume/$path"
 }
 
+private fun parentOf(uri: Uri): Uri =
+    DocumentsContract.buildDocumentUriUsingTree(uri, DocumentsContract.getDocumentId(uri).substringBeforeLast('/'))
+
 /** Starts [game] on the main screen. Returns what went wrong, or null. */
 fun launchGame(activity: Activity, game: Game, emulator: Emulator): String? {
     val pkg = emulator.installedPackage(activity) ?: return "${emulator.name} is not installed"
@@ -126,6 +129,14 @@ fun launchGame(activity: Activity, game: Game, emulator: Emulator): String? {
     try {
         (listOf(game.uri) + game.related).forEach {
             activity.grantUriPermission(pkg, Uri.parse(it), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        if (game.related.isNotEmpty()) {
+            // Emulators find the tracks of a multi-file game by listing its folder.
+            activity.grantUriPermission(
+                pkg,
+                parentOf(uri),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION,
+            )
         }
         try {
             activity.startActivity(intent, options)
