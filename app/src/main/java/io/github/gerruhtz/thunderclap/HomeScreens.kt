@@ -56,6 +56,8 @@ private val Slate = Color(0xFF7C86C9)
 /** Behind the symbols on tiles, which are white in every theme. */
 private val TileBase = Color(0xFF14172B)
 
+private val TAB_BAR_HEIGHT = 48.dp
+
 private const val LARGE = 1000
 private const val SMALL = 300
 private const val COVER_DELAY_MS = 120L
@@ -79,6 +81,7 @@ private fun Tile.label(): String = when (this) {
     is Tile.OfRemote -> remote.game.title
     Tile.AllApps -> "Apps"
     Tile.Settings -> "Settings"
+    is Tile.OfSetting -> item.label
     Tile.AddFolder -> "Add ROM folder"
 }
 
@@ -90,8 +93,13 @@ fun BrowseScreen(activity: HomeActivity) {
     Box(Modifier.fillMaxSize().background(palette.background)) {
         // Each page gets its own scroll position.
         key(Home.page) {
-            if (Home.page.isList && !Home.browsingOnBottom) GamesPage(activity) else TilesPage(activity)
+            when {
+                Home.page == Page.Settings -> SettingsPage(activity)
+                Home.page.isList && !Home.browsingOnBottom -> GamesPage(activity)
+                else -> TilesPage(activity)
+            }
         }
+        if (!Home.browsingOnBottom) TabBar(Modifier.align(Alignment.TopCenter))
         Home.emptyReason?.let {
             Text(it, Modifier.align(Alignment.Center), color = palette.soft, style = MaterialTheme.typography.titleMedium)
         }
@@ -99,9 +107,88 @@ fun BrowseScreen(activity: HomeActivity) {
     }
 }
 
+/** Keeps a page clear of the system bars, and of the tabs if there are any. */
+@Composable
+private fun Modifier.pagePadding(): Modifier =
+    safeDrawingPadding().padding(top = if (Home.browsingOnBottom) 0.dp else TAB_BAR_HEIGHT)
+
+@Composable
+private fun TabBar(modifier: Modifier) {
+    Row(
+        modifier = modifier.safeDrawingPadding().height(TAB_BAR_HEIGHT),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ButtonHint("L1")
+        Home.tabs.forEach { tab ->
+            val selected = tab == Home.page.tab
+            Text(
+                text = tab.label,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(if (selected) Lightning else palette.panel.copy(alpha = 0.8f))
+                    .clickable { Home.openTab(tab) }
+                    .padding(horizontal = 18.dp, vertical = 8.dp),
+                color = if (selected) OnLightning else palette.text,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+            )
+        }
+        ButtonHint("R1")
+    }
+}
+
+@Composable
+private fun ButtonHint(button: String) {
+    Text(
+        text = button,
+        modifier = Modifier.padding(horizontal = 8.dp),
+        color = palette.soft,
+        style = MaterialTheme.typography.labelMedium,
+    )
+}
+
+@Composable
+private fun SettingsPage(activity: HomeActivity) {
+    val tiles = Home.tiles
+    val selection = Home.selection
+    val state = rememberLazyListState()
+    LaunchedEffect(selection) { state.keepVisible(selection) }
+    Column(Modifier.fillMaxSize().pagePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+        LazyColumn(
+            modifier = Modifier.weight(1f).widthIn(max = 560.dp).padding(horizontal = 20.dp, vertical = 12.dp),
+            state = state,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            itemsIndexed(tiles, key = { _, tile -> tile.key }) { index, tile ->
+                val selected = index == selection
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (selected) Lightning else palette.panel)
+                        .clickable {
+                            Home.select(index)
+                            Home.activate(activity)
+                        }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    val color = if (selected) OnLightning else palette.text
+                    Text(tile.label(), Modifier.weight(1f), color = color)
+                    if ((tile as? Tile.OfSetting)?.item?.checked == true) {
+                        Text("✓", color = if (selected) OnLightning else palette.accentText)
+                    }
+                }
+            }
+        }
+        Footer("Settings", "A  Choose     B  Back")
+    }
+}
+
 @Composable
 private fun TilesPage(activity: HomeActivity) {
-    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+    Column(Modifier.fillMaxSize().pagePadding()) {
         if (Home.browsingOnBottom && Home.drawerOpen) {
             AppDrawer(activity, Modifier.weight(1f).padding(20.dp))
         } else {
@@ -239,7 +326,7 @@ private fun TileCard(tile: Tile, selected: Boolean, modifier: Modifier) {
                 is Tile.OfApp -> Image(tile.app.icon, contentDescription = null, modifier = Modifier.size(56.dp))
                 is Tile.AllGames -> Symbol("All")
                 Tile.AddFolder -> Symbol("+")
-                Tile.Settings -> Symbol("⚙")
+                Tile.Settings, is Tile.OfSetting -> Symbol("⚙")
                 Tile.AllApps -> Symbol("Apps")
             }
         }
@@ -315,7 +402,7 @@ private fun GamesPage(activity: HomeActivity) {
     val game = tile?.game
     Box(Modifier.fillMaxSize()) {
         if (game != null) Backdrop(game)
-        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        Column(Modifier.fillMaxSize().pagePadding()) {
             Row(
                 modifier = Modifier.weight(1f).padding(start = 20.dp, top = 12.dp, end = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(24.dp),
@@ -332,7 +419,7 @@ private fun GamesPage(activity: HomeActivity) {
             val title = console?.name ?: "All games"
             Footer(
                 title = if (page is Page.RemoteGames) "RomM  ·  $title" else title,
-                hints = "A  ${tile?.let(Home::gameAction) ?: "Play"}     Y  Options     L1 R1  Letter     B  Back",
+                hints = "A  ${tile?.let(Home::gameAction) ?: "Play"}     Y  Options     L2 R2  Letter     B  Back",
             )
         }
     }

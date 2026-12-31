@@ -32,8 +32,8 @@ import java.io.IOException
 
 /** Which screen you browse on. The other one shows the selected game. */
 enum class Layout(val label: String) {
-    BrowseOnTop("Browse on the top screen"),
-    BrowseOnBottom("Browse on the bottom screen"),
+    BrowseOnTop("Tabs on the top screen"),
+    BrowseOnBottom("Tiles on the bottom screen"),
 }
 
 /** Where a game on this device comes from. */
@@ -53,7 +53,24 @@ sealed interface Page {
     data object Remote : Page
 
     data class RemoteGames(val platform: Platform) : Page
+    data object Settings : Page
 }
+
+/** The top screen's tabs, each starting at [home]. */
+enum class Tab(val label: String, val home: Page) {
+    Games("Games", Page.Consoles),
+    Apps("Android apps", Page.Apps),
+    RomM("RomM library", Page.Remote),
+    Settings("Settings", Page.Settings),
+}
+
+val Page.tab: Tab
+    get() = when (this) {
+        Page.Consoles, is Page.Games -> Tab.Games
+        Page.Apps -> Tab.Apps
+        Page.Remote, is Page.RemoteGames -> Tab.RomM
+        Page.Settings -> Tab.Settings
+    }
 
 /** Pages with one game after another, which the top screen shows as a list. */
 val Page.isList: Boolean get() = this is Page.Games || this is Page.RemoteGames
@@ -95,6 +112,11 @@ sealed interface Tile {
 
     data object AllApps : Tile {
         override val key get() = "apps"
+    }
+
+    /** Changes with every setting, so it is known by its place in the list. */
+    data class OfSetting(val item: MenuItem, val index: Int) : Tile {
+        override val key get() = "setting:$index"
     }
 
     data object Settings : Tile {
@@ -158,12 +180,15 @@ object Home {
     private var relaunch: Job? = null
     private var artworkJob: Job? = null
     private var pairingJob: Job? = null
+    /** Where the user was in the other tabs. */
+    private val tabPages = mutableMapOf<Tab, Page>()
     private val selections = mutableStateMapOf<Page, Int>()
 
     /** Go up when a choice or image changes, so the screens look again. */
     private var choicesMade by mutableIntStateOf(0)
     private var imagesFound by mutableIntStateOf(0)
     private var jingleChoices by mutableIntStateOf(0)
+    private var accountChanges by mutableIntStateOf(0)
     private var jinglesOn by mutableStateOf(false)
 
     var apps by mutableStateOf(emptyList<AppEntry>())
@@ -245,21 +270,53 @@ object Home {
                     val owned = byConsole[console.id] ?: continue
                     add(Tile.OfConsole(console, owned.size, owned.first()))
                 }
-                if (remote.romm != null) add(Tile.Remote)
-                add(Tile.AllApps)
-                add(Tile.Settings)
+                // The top screen has tabs for these.
+                if (browsingOnBottom) {
+                    if (remote.romm != null) add(Tile.Remote)
+                    add(Tile.AllApps)
+                    add(Tile.Settings)
+                }
                 if (!hasRoots) add(Tile.AddFolder)
             }
             is Page.Games -> games.filter { page.console == null || it.consoleId == page.console.id }.map { Tile.OfGame(it) }
             Page.Apps -> apps.map { Tile.OfApp(it) }
             Page.Remote -> remote.platforms.map { Tile.OfPlatform(it) }
             is Page.RemoteGames -> remote.games(page.platform).map { Tile.OfRemote(it) }
+            Page.Settings -> settings().mapIndexed { index, item -> Tile.OfSetting(item, index) }
         }
     }
 
-    /** Why the page is empty, if it is about RomM. */
+    /** Why the page is empty. */
     val emptyReason: String?
-        get() = if (tiles.isEmpty() && (page == Page.Remote || page is Page.RemoteGames)) remote.status else null
+        get() = when {
+            tiles.isNotEmpty() -> null
+            page.tab == Tab.RomM -> remote.status
+            page.tab == Tab.Games && progress == null -> "No games found"
+            else -> null
+        }
+
+    /** RomM only has a tab for those who use it. */
+    val tabs: List<Tab> get() = Tab.entries.filter { it != Tab.RomM || remote.romm != null }
+
+    /** Goes back to where the user was in [tab], or to its start if it is already open. */
+    fun openTab(tab: Tab) {
+        message = null
+        menu = null
+        val current = page
+        tabPages[current.tab] = current
+        page = if (tab == current.tab) tab.home else tabPages[tab] ?: tab.home
+        if (page == Page.Remote) remote.load(null)
+        if (page == Page.Apps) refreshApps()
+    }
+
+    private fun nextTab(step: Int) {
+        if (menu != null) return
+        val tabs = tabs
+        openTab(tabs[(tabs.indexOf(page.tab) + step).mod(tabs.size)])
+    }
+
+    /** Whether the page is one long list rather than a grid. */
+    private val showsList: Boolean get() = page == Page.Settings || (page.isList && !browsingOnBottom)
 
     val selection: Int get() = (selections[page] ?: 0).coerceIn(0, (tiles.size - 1).coerceAtLeast(0))
 
@@ -347,8 +404,10 @@ object Home {
             KeyEvent.KEYCODE_DPAD_DOWN -> { { move(0, 1) } }
             KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { { activate(activity) } }
             KeyEvent.KEYCODE_BUTTON_B -> { { back() } }
-            KeyEvent.KEYCODE_BUTTON_L1 -> { { jumpLetter(forward = false) } }
-            KeyEvent.KEYCODE_BUTTON_R1 -> { { jumpLetter(forward = true) } }
+            KeyEvent.KEYCODE_BUTTON_L1 -> { { if (browsingOnBottom) jumpLetter(forward = false) else nextTab(-1) } }
+            KeyEvent.KEYCODE_BUTTON_R1 -> { { if (browsingOnBottom) jumpLetter(forward = true) else nextTab(1) } }
+            KeyEvent.KEYCODE_BUTTON_L2 -> { { jumpLetter(forward = false) } }
+            KeyEvent.KEYCODE_BUTTON_R2 -> { { jumpLetter(forward = true) } }
             KeyEvent.KEYCODE_BUTTON_X -> { { openAppOnBottom(activity) } }
             KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_BUTTON_START -> { { openMenu() } }
             else -> return false
@@ -373,8 +432,8 @@ object Home {
         }
         val tiles = tiles
         if (tiles.isEmpty()) return
-        val target = if (page.isList && !browsingOnBottom) {
-            (selection + dy + dx * LIST_JUMP).coerceIn(0, tiles.lastIndex)
+        val target = if (showsList) {
+            (selection + dy + if (page.isList) dx * LIST_JUMP else 0).coerceIn(0, tiles.lastIndex)
         } else {
             GridLayout(tiles.map { it.span }, columns).move(selection, dx, dy)
         }
@@ -413,7 +472,8 @@ object Home {
                 refreshApps()
                 page = Page.Apps
             }
-            Tile.Settings -> openMenu()
+            Tile.Settings -> page = Page.Settings
+            is Tile.OfSetting -> tile.item.run(activity)
             Tile.AddFolder -> activity.pickFolder()
             null -> Unit
         }
@@ -615,28 +675,33 @@ object Home {
                     MenuItem(if (isDocked(tile.app)) "Remove from dock" else "Add to dock") { toggleDock(tile.app) },
                 ),
             )
-            else -> Menu(
-                "Settings",
-                Layout.entries.map { choice ->
-                    MenuItem(choice.label, checked = choice == layout) {
-                        layout = choice
-                        store.setLayout(choice)
-                    }
-                } + listOf(
-                    MenuItem("Scan for games") { rescan() },
-                    MenuItem("Get missing artwork") { getArtwork(retry = true) },
-                    MenuItem("Add ROM folder") { it.pickFolder() },
-                    MenuItem("Theme: ${theme.label}") { openThemeMenu() },
-                    MenuItem("Play jingles", checked = jinglesOn) {
-                        jinglesOn = !jinglesOn
-                        store.setJinglesOn(jinglesOn)
-                    },
-                    accountItem(Account.RomM),
-                    accountItem(Account.SteamGridDB),
-                    MenuItem("Hardware test") { debug = true },
-                ),
-            )
+            else -> {
+                page = Page.Settings
+                null
+            }
         }
+    }
+
+    private fun settings(): List<MenuItem> {
+        accountChanges // Read so that Compose updates the list after connecting.
+        return Layout.entries.map { choice ->
+            MenuItem(choice.label, checked = choice == layout) {
+                layout = choice
+                store.setLayout(choice)
+            }
+        } + listOf(
+            MenuItem("Theme: ${theme.label}") { openThemeMenu() },
+            MenuItem("Play jingles", checked = jinglesOn) {
+                jinglesOn = !jinglesOn
+                store.setJinglesOn(jinglesOn)
+            },
+            MenuItem("Scan for games") { rescan() },
+            MenuItem("Add ROM folder") { it.pickFolder() },
+            MenuItem("Get missing artwork") { getArtwork(retry = true) },
+            accountItem(Account.RomM),
+            accountItem(Account.SteamGridDB),
+            MenuItem("Hardware test") { debug = true },
+        )
     }
 
     private fun openThemeMenu() {
@@ -762,6 +827,10 @@ object Home {
         val steamGridDb = store.login(Account.SteamGridDB)?.let { (key, _) -> SteamGridDb(key) }
         sources = listOfNotNull(romm, steamGridDb, Libretro())
         remote.connect(romm)
+        accountChanges++
+        // What was open there is from before.
+        tabPages.remove(Tab.RomM)
+        if (page.tab == Tab.RomM) page = Page.Consoles
     }
 
     fun connectRomm(address: String, upload: Boolean = false) {
