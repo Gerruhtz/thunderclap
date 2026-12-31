@@ -62,6 +62,6 @@ class SteamGridDb(private val key: String) : ArtSource {
 
 /** Whether two titles mean the same game. Strict, as a wrong image is worse than none. */
 fun sameTitle(a: String, b: String): Boolean {
-    fun key(title: String) = titleKey(title).removeSuffix("version")
-    return key(a).isNotEmpty() && key(a) == key(b)
+    val key = titleKey(a)
+    return key.isNotEmpty() && key == titleKey(b)
 }

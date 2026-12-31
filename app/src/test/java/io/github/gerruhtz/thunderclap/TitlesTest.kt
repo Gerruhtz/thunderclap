@@ -26,6 +26,13 @@ class TitlesTest {
     }
 
     @Test
+    fun `articles and numerals can be written either way`() {
+        assertTrue(sameTitle("Legend of Zelda, The - Ocarina of Time (USA)", "The Legend of Zelda: Ocarina of Time"))
+        assertTrue(sameTitle("Contra III - The Alien Wars", "Contra 3: The Alien Wars"))
+        assertFalse(sameTitle("Final Fantasy VI", "Final Fantasy VII"))
+    }
+
+    @Test
     fun `accents and the word version don't make a different game`() {
         assertTrue(sameTitle("Pokémon Ruby", "Pokemon: Ruby Version"))
         assertFalse(sameTitle("Super Mario Galaxy 2", "Super Mario Galaxy"))

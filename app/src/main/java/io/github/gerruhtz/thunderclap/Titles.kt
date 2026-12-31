@@ -4,8 +4,24 @@ import java.text.Normalizer
 
 private val tagPattern = Regex("""\(([^)]*)\)|\[[^\]]*]""")
 
-/** The bare title without tags or release number. By hand, as regexes are slow on Android. */
+/** Words that differ between names of the same game, as in "Legend of Zelda, The". */
+private val fillers = setOf("the", "a", "an", "and", "version")
+
+private val numerals = mapOf(
+    "ii" to "2", "iii" to "3", "iv" to "4", "v" to "5", "vi" to "6", "vii" to "7", "viii" to "8", "ix" to "9",
+)
+
+/**
+ * What stays the same however a game's name is written: no tags, release
+ * number, punctuation or fillers. By hand, as regexes are slow on Android.
+ */
 fun titleKey(name: String): String = buildString {
+    val word = StringBuilder()
+    fun endWord() {
+        val text = word.toString()
+        if (text !in fillers) append(numerals[text] ?: text)
+        word.clear()
+    }
     val numbered = name.length > 7 && name.startsWith(" - ", 4) && (0..3).all { name[it].isDigit() }
     var i = if (numbered) 7 else 0
     while (i < name.length) {
@@ -15,9 +31,10 @@ fun titleKey(name: String): String = buildString {
             '[' -> name.indexOf(']', i)
             else -> -1
         }
-        if (end > 0) i = end else if (char.isLetterOrDigit()) append(plain(char.lowercaseChar()))
-        i++
+        if (char.isLetterOrDigit()) word.append(plain(char.lowercaseChar())) else endWord()
+        i = if (end > 0) end + 1 else i + 1
     }
+    endWord()
 }
 
 /** "é" and "e" count as the same letter. */
