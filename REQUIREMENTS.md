@@ -11,6 +11,8 @@ version yet.
 - The physical controls go to the last touched screen, unless the user turns on
   AYN's focus lock with its Quick Settings tile. Android doesn't let Thunderclap
   change that setting, only read it.
+- The layout follows NeoStation's more than Cocoon's, with our own design and
+  artwork.
 
 ## Features
 
@@ -34,9 +36,12 @@ version yet.
 
 - Scrape game metadata.
 - Scrape artwork, including hero art.
+- Must work without a RomM server. When one is connected, its artwork and
+  metadata come first and other sources only fill the gaps.
 
 ### RomM integration
 
+- Optional: everything else works without it.
 - Connect to the user's [RomM](https://romm.app) server.
 - Browse the library and download games.
 - Sync saves and save states, without ever silently losing progress when two
@@ -72,8 +77,8 @@ Findings (2026-12-31):
 
 - **Smart folders:** only per console, or also favorites, recently played and
   custom rules?
-- **Scraping:** which sources, and does RomM's metadata take priority when a
-  server is connected?
+- **Scraping:** libretro's library needs no account but has only box art and
+  screenshots. Which source gives us real hero art and descriptions?
 - **RomM:** how are save conflicts resolved, and which emulators' saves and
   states can we reach?
 - **RetroAchievements:** what do we show, and on which screen?

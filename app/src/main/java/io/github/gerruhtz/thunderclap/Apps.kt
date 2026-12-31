@@ -7,8 +7,11 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import androidx.compose.ui.graphics.ImageBitmap
 
-data class AppEntry(val label: String, val component: ComponentName)
+data class AppEntry(val label: String, val component: ComponentName, val icon: ImageBitmap)
+
+private const val ICON_SIZE = 144
 
 fun loadApps(context: Context): List<AppEntry> {
     val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -18,6 +21,7 @@ fun loadApps(context: Context): List<AppEntry> {
             AppEntry(
                 label = it.loadLabel(pm).toString(),
                 component = ComponentName(it.activityInfo.packageName, it.activityInfo.name),
+                icon = it.loadIcon(pm).toImage(ICON_SIZE),
             )
         }
         .filter { it.component.packageName != context.packageName }

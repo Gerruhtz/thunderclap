@@ -1,6 +1,6 @@
 package io.github.gerruhtz.thunderclap
 
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,17 +8,23 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -31,9 +37,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,86 +50,82 @@ import androidx.compose.ui.unit.dp
 private val Night = Color(0xFF0E1020)
 private val Panel = Color(0xFF1B1F38)
 private val Lightning = Color(0xFFFFD54A)
-private val Slate = Color(0xFF39406B)
+private val Slate = Color(0xFF7C86C9)
+private val Soft = Color.White.copy(alpha = 0.75f)
+
+private const val LARGE = 1000
+private const val SMALL = 300
+
+private fun consoleColor(id: String): Color = consoleById(id)?.let { Color(it.color) } ?: Slate
 
 private fun Tile.color(): Color = when (this) {
     is Tile.OfConsole -> Color(console.color)
-    is Tile.OfGame -> consoleById(game.consoleId)?.let { Color(it.color) } ?: Slate
-    else -> Slate
+    else -> game?.let { consoleColor(it.consoleId) } ?: Slate
 }
 
 private fun Tile.label(): String = when (this) {
-    is Tile.OfConsole -> console.short
+    is Tile.LastPlayed -> game.title
+    is Tile.AllGames -> "All games"
+    is Tile.OfConsole -> console.name
     is Tile.OfGame -> game.title
     is Tile.OfApp -> app.label
     Tile.AllApps -> "Apps"
     Tile.AddFolder -> "Add ROM folder"
 }
 
-/** The large view of the selected tile. */
-@Composable
-fun PreviewScreen() {
-    val tile = Home.selected
-    val color = tile?.color() ?: Slate
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Night)
-            .background(Brush.radialGradient(listOf(color.copy(alpha = 0.75f), Color.Transparent)))
-            .safeDrawingPadding()
-            .padding(32.dp),
-    ) {
-        Column(
-            modifier = Modifier.align(Alignment.Center),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            val title = if (tile is Tile.OfConsole) tile.console.name else tile?.label().orEmpty()
-            Text(
-                text = title,
-                color = Color.White,
-                style = MaterialTheme.typography.displayMedium,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-            )
-            val detail = when (tile) {
-                is Tile.OfConsole -> if (tile.count == 1) "1 game" else "${tile.count} games"
-                is Tile.OfGame -> "${consoleById(tile.game.consoleId)?.name}  ·  ${Home.emulatorName(tile.game)}"
-                else -> null
-            }
-            if (detail != null) {
-                Text(detail, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.titleLarge)
-            }
-        }
-    }
-}
+private fun games(count: Int) = if (count == 1) "1 game" else "$count games"
 
-/** The grid you navigate, with its header, hints and menu. */
+/** The top screen: where you browse. */
 @Composable
 fun BrowseScreen(activity: HomeActivity) {
-    Box(Modifier.fillMaxSize().background(Night).safeDrawingPadding()) {
-        Column(Modifier.fillMaxSize()) {
-            val title = when (val page = Home.page) {
-                Page.Consoles -> "Thunderclap"
-                is Page.Games -> page.console.name
-                Page.Apps -> "Apps"
-            }
-            Text(
-                text = title,
-                modifier = Modifier.padding(start = 20.dp, top = 16.dp, end = 20.dp),
-                color = Color.White,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-            )
-            // Each page gets its own scroll position.
-            key(Home.page) { TileGrid(activity, Modifier.weight(1f)) }
-            Hints()
+    Box(Modifier.fillMaxSize().background(Night)) {
+        // Each page gets its own scroll position.
+        key(Home.page) {
+            if (Home.page is Page.Games) GamesPage(activity) else TilesPage(activity)
         }
         Home.menu?.let { MenuPanel(activity, it) }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TilesPage(activity: HomeActivity) {
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        TileGrid(activity, Modifier.weight(1f))
+        val tile = Home.selected
+        val detail = when (tile) {
+            is Tile.LastPlayed -> "Last played"
+            is Tile.AllGames -> games(tile.count)
+            is Tile.OfConsole -> games(tile.count)
+            else -> null
+        }
+        val hints = when (tile) {
+            is Tile.OfApp -> "A  Top screen     X  Bottom screen     Y  Options     B  Back"
+            is Tile.LastPlayed -> "A  Play     Y  Options"
+            else -> "A  Open     Y  Options"
+        }
+        Footer(listOfNotNull(tile?.label(), detail).joinToString("  ·  "), hints)
+    }
+}
+
+@Composable
+private fun Footer(title: String, hints: String) {
+    val message = Home.message
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+        Text(
+            text = message ?: title,
+            modifier = Modifier.weight(1f),
+            color = if (message != null) Lightning else Color.White,
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(Home.progress ?: hints, color = Soft, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+    }
+}
+
 @Composable
 private fun TileGrid(activity: HomeActivity, modifier: Modifier) {
     val tiles = Home.tiles
@@ -136,76 +140,347 @@ private fun TileGrid(activity: HomeActivity, modifier: Modifier) {
         if (!fits) state.animateScrollToItem(selection)
     }
     LazyVerticalGrid(
-        columns = GridCells.Fixed(Home.columns),
+        columns = GridCells.Fixed(Home.COLUMNS),
         modifier = modifier.fillMaxWidth(),
         state = state,
-        contentPadding = PaddingValues(20.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        itemsIndexed(
+            items = tiles,
+            key = { _, tile -> tile.key },
+            span = { _, tile -> GridItemSpan(tile.span) },
+        ) { index, tile ->
+            TileCard(
+                tile = tile,
+                selected = index == selection,
+                modifier = Modifier.combinedClickable(
+                    onLongClick = {
+                        Home.select(index)
+                        Home.openMenu()
+                    },
+                    onClick = {
+                        Home.select(index)
+                        Home.activate(activity)
+                    },
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun TileCard(tile: Tile, selected: Boolean, modifier: Modifier) {
+    val shape = RoundedCornerShape(16.dp)
+    val color = tile.color()
+    Column(
+        modifier = Modifier
+            .clip(shape)
+            .background(if (selected) Lightning else Panel)
+            .then(modifier)
+            .padding(5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(112.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Brush.linearGradient(listOf(color.copy(alpha = 0.7f), color.copy(alpha = 0.2f))))
+                .border(2.dp, color, RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            when (tile) {
+                is Tile.LastPlayed -> GameImage(tile.game, Art.Screen, Art.Box, SMALL * 2, Modifier.fillMaxSize())
+                is Tile.OfConsole -> {
+                    GameImage(tile.cover, Art.Box, Art.Screen, SMALL, Modifier.fillMaxSize(), alpha = 0.25f)
+                    Symbol(tile.console.short)
+                }
+                is Tile.OfApp -> Image(tile.app.icon, contentDescription = null, modifier = Modifier.size(56.dp))
+                is Tile.AllGames -> Symbol("All")
+                Tile.AddFolder -> Symbol("+")
+                else -> Symbol("Apps")
+            }
+        }
+        Text(
+            text = tile.label(),
+            modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
+            color = if (selected) Night else Color.White,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun Symbol(text: String) {
+    Text(
+        text = text,
+        color = Color.White,
+        style = MaterialTheme.typography.headlineMedium,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+    )
+}
+
+/** Shows [art], or [fallback] when the game has no such image. */
+@Composable
+private fun GameImage(
+    game: Game,
+    art: Art,
+    fallback: Art,
+    size: Int,
+    modifier: Modifier,
+    scale: ContentScale = ContentScale.Crop,
+    alpha: Float = 1f,
+) {
+    val image = rememberImage(Home.image(game, art) ?: Home.image(game, fallback), size) ?: return
+    Image(image, contentDescription = null, modifier = modifier, contentScale = scale, alpha = alpha)
+}
+
+/** The list of games, next to the art of the selected one. */
+@Composable
+private fun GamesPage(activity: HomeActivity) {
+    val console = (Home.page as? Page.Games)?.console
+    val game = Home.selected?.game
+    Box(Modifier.fillMaxSize()) {
+        if (game != null) Backdrop(game)
+        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            Row(
+                modifier = Modifier.weight(1f).padding(start = 20.dp, top = 12.dp, end = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
+            ) {
+                GameList(activity, console, Modifier.fillMaxHeight().weight(0.38f))
+                Column(
+                    modifier = Modifier.fillMaxHeight().weight(0.62f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
+                ) {
+                    if (game != null) GameDetails(activity, game)
+                }
+            }
+            Footer(console?.name ?: "All games", "A  Play     Y  Options     B  Back")
+        }
+    }
+}
+
+@Composable
+private fun Backdrop(game: Game) {
+    Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Night, consoleColor(game.consoleId)))))
+    GameImage(game, Art.Box, Art.Screen, SMALL, Modifier.fillMaxSize().blur(28.dp), alpha = 0.6f)
+    Box(Modifier.fillMaxSize().background(Night.copy(alpha = 0.45f)))
+}
+
+@Composable
+private fun GameList(activity: HomeActivity, console: Console?, modifier: Modifier) {
+    val tiles = Home.tiles
+    val selection = Home.selection
+    val state = rememberLazyListState(initialFirstVisibleItemIndex = (selection - 3).coerceAtLeast(0))
+    LaunchedEffect(selection) { state.keepVisible(selection) }
+    LazyColumn(
+        modifier = modifier.clip(RoundedCornerShape(20.dp)).background(Night.copy(alpha = 0.75f)),
+        state = state,
+        contentPadding = PaddingValues(10.dp),
     ) {
         itemsIndexed(tiles, key = { _, tile -> tile.key }) { index, tile ->
-            val shape = RoundedCornerShape(16.dp)
-            val isConsole = tile is Tile.OfConsole
-            Box(
+            val selected = index == selection
+            Row(
                 modifier = Modifier
-                    .aspectRatio(1f)
-                    .clip(shape)
-                    .background(Brush.linearGradient(listOf(tile.color(), tile.color().copy(alpha = 0.55f))))
-                    .then(if (index == selection) Modifier.border(4.dp, Lightning, shape) else Modifier)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (selected) Lightning else Color.Transparent)
                     .combinedClickable(
                         onLongClick = {
                             Home.select(index)
                             Home.openMenu()
                         },
-                        onClick = {
-                            // A first tap on a game or app only shows it on the other screen.
-                            val opens = index == selection || Home.page == Page.Consoles
-                            Home.select(index)
-                            if (opens) Home.activate(activity)
-                        },
+                        // A first tap only shows the game, a second one plays it.
+                        onClick = { if (selected) Home.activate(activity) else Home.select(index) },
                     )
-                    .padding(10.dp),
-                contentAlignment = Alignment.Center,
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
                     text = tile.label(),
-                    color = Color.White,
-                    style = if (isConsole) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center,
-                    maxLines = if (isConsole) 1 else 5,
+                    modifier = Modifier.weight(1f),
+                    color = if (selected) Night else Color.White,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (console == null) {
+                    Text(
+                        text = tile.game?.let { consoleById(it.consoleId)?.short }.orEmpty(),
+                        color = if (selected) Night else Soft,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun Hints() {
-    val hints = when (Home.page) {
-        Page.Consoles -> "A  Open     Y  Menu"
-        is Page.Games -> "A  Play     Y  Emulator     B  Back"
-        Page.Apps -> "A  Top screen     X  Bottom screen     B  Back"
+private fun ColumnScope.GameDetails(activity: HomeActivity, game: Game) {
+    Box(
+        modifier = Modifier.weight(1f, fill = false).clickable { Home.activate(activity) },
+        contentAlignment = Alignment.Center,
+    ) {
+        GameImage(
+            game,
+            Art.Box,
+            Art.Screen,
+            LARGE,
+            Modifier.clip(RoundedCornerShape(8.dp)),
+            scale = ContentScale.Fit,
+        )
     }
     Text(
-        text = if (Home.scanning) "Scanning for games…" else Home.message ?: hints,
-        modifier = Modifier.fillMaxWidth().background(Panel).padding(horizontal = 20.dp, vertical = 12.dp),
-        color = if (Home.message != null) Lightning else Color.White.copy(alpha = 0.8f),
+        text = game.title,
+        color = Color.White,
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.Bold,
+        textAlign = TextAlign.Center,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
+    Text(
+        text = "${consoleById(game.consoleId)?.name}  ·  ${Home.emulatorName(game)}",
+        color = Soft,
         style = MaterialTheme.typography.bodyMedium,
     )
+}
+
+private suspend fun LazyListState.keepVisible(index: Int) {
+    val visible = layoutInfo.visibleItemsInfo
+    val fits = visible.any {
+        it.index == index && it.offset >= 0 && it.offset + it.size <= layoutInfo.viewportEndOffset
+    }
+    if (visible.isNotEmpty() && !fits) animateScrollToItem((index - 3).coerceAtLeast(0))
+}
+
+/** The bottom screen, while no other app is using it. */
+@Composable
+fun CompanionScreen(activity: HomeActivity) {
+    Box(Modifier.fillMaxSize().background(Night)) {
+        val tile = Home.selected
+        val game = tile?.game
+        val shown = game ?: (tile as? Tile.OfConsole)?.cover
+        if (shown != null) {
+            GameImage(shown, Art.Screen, Art.Box, SMALL, Modifier.fillMaxSize().blur(24.dp), alpha = 0.4f)
+        }
+        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(20.dp)) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                when {
+                    Home.drawerOpen -> AppDrawer(activity)
+                    game != null && Home.image(game, Art.Screen) != null -> GameImage(
+                        game,
+                        Art.Screen,
+                        Art.Box,
+                        LARGE,
+                        Modifier.fillMaxSize(),
+                        scale = ContentScale.Fit,
+                    )
+                    tile != null -> Text(
+                        text = tile.label(),
+                        color = Color.White,
+                        style = MaterialTheme.typography.displaySmall,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+            Dock(activity)
+        }
+    }
+}
+
+/** Your favorite apps, which open on this screen. */
+@Composable
+private fun Dock(activity: HomeActivity) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
+    ) {
+        val shape = RoundedCornerShape(14.dp)
+        Box(
+            modifier = Modifier
+                .size(56.dp)
+                .clip(shape)
+                .background(if (Home.drawerOpen) Lightning else Panel)
+                .clickable {
+                    Home.refreshApps()
+                    Home.drawerOpen = !Home.drawerOpen
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("Apps", color = if (Home.drawerOpen) Night else Color.White, style = MaterialTheme.typography.labelMedium)
+        }
+        Home.dock.take(6).forEach { app ->
+            Image(
+                bitmap = app.icon,
+                contentDescription = app.label,
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(shape)
+                    .combinedClickable(
+                        onLongClick = { Home.toggleDock(app) },
+                        onClick = { Home.openOnBottom(activity, app) },
+                    ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AppDrawer(activity: HomeActivity) {
+    Column(Modifier.fillMaxSize()) {
+        Text(
+            text = "Tap to open here, hold to add to the dock",
+            modifier = Modifier.padding(bottom = 12.dp),
+            color = Soft,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(5),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            items(Home.apps, key = { it.component.flattenToString() }) { app ->
+                Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (Home.isDocked(app)) Lightning.copy(alpha = 0.3f) else Color.Transparent)
+                        .combinedClickable(
+                            onLongClick = { Home.toggleDock(app) },
+                            onClick = { Home.openOnBottom(activity, app) },
+                        )
+                        .padding(8.dp)
+                        .fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Image(app.icon, contentDescription = null, modifier = Modifier.size(48.dp))
+                    Text(
+                        text = app.label,
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
 private fun MenuPanel(activity: HomeActivity, menu: Menu) {
     val state = rememberLazyListState()
-    LaunchedEffect(Home.menuSelection) {
-        val visible = state.layoutInfo.visibleItemsInfo
-        val fits = visible.any {
-            it.index == Home.menuSelection && it.offset >= 0 && it.offset + it.size <= state.layoutInfo.viewportEndOffset
-        }
-        if (visible.isNotEmpty() && !fits) state.animateScrollToItem(Home.menuSelection)
-    }
+    LaunchedEffect(Home.menuSelection) { state.keepVisible(Home.menuSelection) }
     Box(
         modifier = Modifier
             .fillMaxSize()

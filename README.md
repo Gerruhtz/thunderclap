@@ -8,8 +8,10 @@ otherwise you can run a second app there.
 ## Status
 
 Very early. Thunderclap finds the games in your ROM folders, groups them per
-console and starts them in the emulators you have installed. There is no artwork
-yet. See [REQUIREMENTS.md](REQUIREMENTS.md) for what is planned.
+console and starts them in the emulators you have installed. Box art
+and screenshots come from [libretro's thumbnail
+library](https://thumbnails.libretro.com), which is sent the names of your games.
+See [REQUIREMENTS.md](REQUIREMENTS.md) for what is planned.
 
 ## Getting a build
 

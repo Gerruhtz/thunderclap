@@ -10,7 +10,7 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
 
-/** What Thunderclap remembers: the scanned games and the chosen emulators. */
+/** What Thunderclap remembers: the scanned games and what the user chose. */
 class LibraryStore(private val context: Context) {
     private val file = File(context.filesDir, "library.json")
     private val choices = context.getSharedPreferences("emulators", Context.MODE_PRIVATE)
@@ -75,6 +75,15 @@ class LibraryStore(private val context: Context) {
             .putString("console:${game.consoleId}", emulator.id)
             .remove("game:${game.uri}")
             .apply()
+
+    fun lastPlayed(): String? = choices.getString("lastPlayed", null)
+
+    fun setLastPlayed(game: Game) = choices.edit().putString("lastPlayed", game.uri).apply()
+
+    /** Apps in the bottom screen's dock, in the order they were added. */
+    fun dock(): List<String> = choices.getString("dock", null)?.split('\n')?.filter { it.isNotEmpty() }.orEmpty()
+
+    fun setDock(components: List<String>) = choices.edit().putString("dock", components.joinToString("\n")).apply()
 
     private fun rootNode(tree: Uri): Node {
         val id = DocumentsContract.getTreeDocumentId(tree)

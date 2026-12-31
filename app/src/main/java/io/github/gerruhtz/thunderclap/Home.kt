@@ -2,6 +2,7 @@ package io.github.gerruhtz.thunderclap
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.view.KeyEvent
 import androidx.compose.runtime.getValue
@@ -12,20 +13,35 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
 
 sealed interface Page {
     data object Consoles : Page
-    data class Games(val console: Console) : Page
+
+    /** One console, or every game when [console] is null. */
+    data class Games(val console: Console?) : Page
     data object Apps : Page
 }
 
 sealed interface Tile {
     val key: String
 
-    data class OfConsole(val console: Console, val count: Int) : Tile {
+    data class LastPlayed(val game: Game) : Tile {
+        override val key get() = "last"
+    }
+
+    data class AllGames(val count: Int) : Tile {
+        override val key get() = "all"
+    }
+
+    data class OfConsole(val console: Console, val count: Int, val cover: Game) : Tile {
         override val key get() = "console:${console.id}"
     }
 
@@ -46,6 +62,17 @@ sealed interface Tile {
     }
 }
 
+/** How many grid columns a tile takes up. */
+val Tile.span: Int get() = if (this is Tile.LastPlayed) 2 else 1
+
+/** The game a tile stands for, if it is about one game. */
+val Tile.game: Game?
+    get() = when (this) {
+        is Tile.LastPlayed -> game
+        is Tile.OfGame -> game
+        else -> null
+    }
+
 class MenuItem(val label: String, val checked: Boolean = false, val run: (HomeActivity) -> Unit)
 
 class Menu(val title: String, val items: List<MenuItem>)
@@ -56,21 +83,34 @@ class Menu(val title: String, val items: List<MenuItem>)
  */
 @SuppressLint("StaticFieldLeak") // Holds the application context only.
 object Home {
+    const val COLUMNS = 6
+
+    /** How far left and right jump in a list of games. */
+    private const val LIST_JUMP = 5
+    private const val DOWNLOADS_AT_ONCE = 4
+
     /** How long RetroArch gets to either show itself or quit. */
     private const val QUIT_CHECK_MS = 1500L
 
     private val scope = MainScope()
     private lateinit var context: Context
     private lateinit var store: LibraryStore
+    private lateinit var artwork: Artwork
 
     private var games by mutableStateOf(emptyList<Game>())
-    private var apps by mutableStateOf(emptyList<AppEntry>())
-    /** Goes up when an emulator is chosen, so the screens show the new one. */
-    private var choicesMade by mutableIntStateOf(0)
     private var hasRoots by mutableStateOf(false)
+    private var lastPlayed by mutableStateOf<String?>(null)
+    private var dockKeys by mutableStateOf(emptyList<String>())
     private var relaunch: Job? = null
+    private var artworkJob: Job? = null
     private val selections = mutableStateMapOf<Page, Int>()
 
+    /** Go up when a choice or image changes, so the screens look again. */
+    private var choicesMade by mutableIntStateOf(0)
+    private var imagesFound by mutableIntStateOf(0)
+
+    var apps by mutableStateOf(emptyList<AppEntry>())
+        private set
     var page by mutableStateOf<Page>(Page.Consoles)
         private set
     var menu by mutableStateOf<Menu?>(null)
@@ -79,24 +119,26 @@ object Home {
         private set
     var message by mutableStateOf<String?>(null)
         private set
-    var scanning by mutableStateOf(false)
+
+    /** What is going on in the background, if anything. */
+    var progress by mutableStateOf<String?>(null)
         private set
     var debug by mutableStateOf(false)
 
-    /** How many home screens are showing on the bottom display. */
-    var bottomScreens by mutableIntStateOf(0)
+    /** Whether the bottom screen shows all apps instead of the selected game. */
+    var drawerOpen by mutableStateOf(false)
 
     /** Whether the top screen shows Thunderclap rather than a game or app. */
     var topShowing = false
-
-    /** The top screen is wider, so it fits more tiles in a row. */
-    val columns: Int get() = if (bottomScreens > 0) 4 else 6
 
     fun start(applicationContext: Context) {
         if (::context.isInitialized) return
         context = applicationContext
         store = LibraryStore(context)
+        artwork = Artwork(context)
         hasRoots = store.roots().isNotEmpty()
+        lastPlayed = store.lastPlayed()
+        dockKeys = store.dock()
         scope.launch {
             games = withContext(Dispatchers.IO) { store.load() }
             if (hasRoots) rescan(quiet = true)
@@ -110,11 +152,18 @@ object Home {
 
     val tiles: List<Tile>
         get() = when (val page = page) {
-            Page.Consoles -> consoles.mapNotNull { console ->
-                val count = games.count { it.consoleId == console.id }
-                if (count > 0) Tile.OfConsole(console, count) else null
-            } + Tile.AllApps + if (hasRoots) emptyList() else listOf(Tile.AddFolder)
-            is Page.Games -> games.filter { it.consoleId == page.console.id }.map { Tile.OfGame(it) }
+            Page.Consoles -> buildList {
+                games.find { it.uri == lastPlayed }?.let { add(Tile.LastPlayed(it)) }
+                if (games.isNotEmpty()) add(Tile.AllGames(games.size))
+                val byConsole = games.groupBy { it.consoleId }
+                for (console in consoles) {
+                    val owned = byConsole[console.id] ?: continue
+                    add(Tile.OfConsole(console, owned.size, owned.first()))
+                }
+                add(Tile.AllApps)
+                if (!hasRoots) add(Tile.AddFolder)
+            }
+            is Page.Games -> games.filter { page.console == null || it.consoleId == page.console.id }.map { Tile.OfGame(it) }
             Page.Apps -> apps.map { Tile.OfApp(it) }
         }
 
@@ -122,9 +171,17 @@ object Home {
 
     val selected: Tile? get() = tiles.getOrNull(selection)
 
+    val dock: List<AppEntry>
+        get() = dockKeys.mapNotNull { key -> apps.find { it.component.flattenToString() == key } }
+
     fun emulatorName(game: Game): String {
         choicesMade // Read so that Compose updates the name after a choice.
         return store.emulatorFor(game)?.name ?: "No emulator installed"
+    }
+
+    fun image(game: Game, art: Art): File? {
+        imagesFound // Read so that Compose shows an image once it is there.
+        return artwork.find(game, art)
     }
 
     fun select(index: Int) {
@@ -142,9 +199,12 @@ object Home {
             KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { { activate(activity) } }
             KeyEvent.KEYCODE_BUTTON_B -> { { back() } }
             KeyEvent.KEYCODE_BUTTON_X -> { { openAppOnBottom(activity) } }
-            KeyEvent.KEYCODE_BUTTON_Y -> { { openMenu() } }
+            KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_BUTTON_START -> { { openMenu() } }
             else -> return false
         }
+        // Touching the bottom screen sends the controls here while a game may be
+        // running on top. Nobody can see what they would do, so they do nothing.
+        if (activity !is MainActivity && !topShowing) return true
         val isDirection = event.keyCode in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT
         if (event.action == KeyEvent.ACTION_DOWN && (event.repeatCount == 0 || isDirection)) action()
         return true
@@ -155,14 +215,14 @@ object Home {
             menuSelection = (menuSelection + dy).coerceIn(0, it.items.lastIndex)
             return
         }
-        val count = tiles.size
-        if (count == 0) return
-        val target = selection + dx + dy * columns
-        when {
-            target in 0 until count -> select(target)
-            // Down from above a half-filled last row goes to its last tile.
-            dy > 0 && selection / columns < (count - 1) / columns -> select(count - 1)
+        val tiles = tiles
+        if (tiles.isEmpty()) return
+        val target = if (page is Page.Games) {
+            (selection + dy + dx * LIST_JUMP).coerceIn(0, tiles.lastIndex)
+        } else {
+            GridLayout(tiles.map { it.span }, COLUMNS).move(selection, dx, dy)
         }
+        if (target != selection) select(target)
     }
 
     fun activate(activity: HomeActivity) {
@@ -172,6 +232,8 @@ object Home {
             return
         }
         when (val tile = selected) {
+            is Tile.LastPlayed -> play(activity, tile.game)
+            is Tile.AllGames -> page = Page.Games(null)
             is Tile.OfConsole -> page = Page.Games(tile.console)
             is Tile.OfGame -> play(activity, tile.game)
             is Tile.OfApp -> activity.launchOn(tile.app, TOP_DISPLAY)
@@ -194,6 +256,7 @@ object Home {
         message = null
         when {
             debug -> debug = false
+            drawerOpen -> drawerOpen = false
             menu != null -> menu = null
             else -> page = Page.Consoles
         }
@@ -207,7 +270,13 @@ object Home {
         }
         message = launchGame(activity, game, emulator)
         relaunch?.cancel()
-        if (message == null && emulator.quitsWhenSwitching) {
+        if (message != null) return
+        store.setLastPlayed(game)
+        val hadLastPlayed = games.any { it.uri == lastPlayed }
+        lastPlayed = game.uri
+        // The new tile pushes the others along, so keep the same one selected.
+        if (!hadLastPlayed) selections[Page.Consoles] = (selections[Page.Consoles] ?: 0) + 1
+        if (emulator.quitsWhenSwitching) {
             relaunch = scope.launch {
                 delay(QUIT_CHECK_MS)
                 if (topShowing) {
@@ -224,29 +293,44 @@ object Home {
     }
 
     private fun openAppOnBottom(activity: HomeActivity) {
-        val app = (selected as? Tile.OfApp)?.app ?: return
+        (selected as? Tile.OfApp)?.let { openOnBottom(activity, it.app) }
+    }
+
+    fun openOnBottom(activity: HomeActivity, app: AppEntry) {
+        drawerOpen = false
         val bottom = activity.bottomDisplayId()
         if (bottom == null) message = "There is no second screen" else activity.launchOn(app, bottom)
+    }
+
+    fun isDocked(app: AppEntry): Boolean = app.component.flattenToString() in dockKeys
+
+    fun toggleDock(app: AppEntry) {
+        val key = app.component.flattenToString()
+        dockKeys = if (key in dockKeys) dockKeys - key else dockKeys + key
+        store.setDock(dockKeys)
     }
 
     fun openMenu() {
         message = null
         menuSelection = 0
         val tile = selected
+        val game = tile?.game
         menu = when {
             menu != null -> null
-            tile is Tile.OfGame -> gameMenu(tile.game)
+            game != null -> gameMenu(game)
             tile is Tile.OfApp -> Menu(
                 tile.app.label,
                 listOf(
                     MenuItem("Open on top screen") { it.launchOn(tile.app, TOP_DISPLAY) },
-                    MenuItem("Open on bottom screen") { openAppOnBottom(it) },
+                    MenuItem("Open on bottom screen") { openOnBottom(it, tile.app) },
+                    MenuItem(if (isDocked(tile.app)) "Remove from dock" else "Add to dock") { toggleDock(tile.app) },
                 ),
             )
             else -> Menu(
                 "Thunderclap",
                 listOf(
                     MenuItem("Scan for games") { rescan() },
+                    MenuItem("Get missing artwork") { getArtwork(retry = true) },
                     MenuItem("Add ROM folder") { it.pickFolder() },
                     MenuItem("Hardware test") { debug = true },
                 ),
@@ -283,8 +367,8 @@ object Home {
     }
 
     private fun rescan(quiet: Boolean = false) {
-        if (scanning) return
-        scanning = true
+        if (progress != null) return
+        progress = "Scanning for games…"
         scope.launch {
             try {
                 games = withContext(Dispatchers.IO) { store.rescan() }
@@ -294,7 +378,39 @@ object Home {
                 message = "Can't read a ROM folder. Add it again."
                 ProbeLog.add("Scan refused: ${e.message}")
             } finally {
-                scanning = false
+                progress = null
+            }
+            val network = context.getSystemService(ConnectivityManager::class.java)
+            if (network.activeNetwork != null && !network.isActiveNetworkMetered) getArtwork(retry = false)
+        }
+    }
+
+    private fun getArtwork(retry: Boolean) {
+        if (artworkJob?.isActive == true) return
+        artworkJob = scope.launch {
+            val todo = withContext(Dispatchers.IO) { artwork.incomplete(games, retry) }
+            if (todo.isEmpty()) {
+                if (retry) message = "All games have artwork"
+                return@launch
+            }
+            var done = 0
+            try {
+                for (batch in todo.chunked(DOWNLOADS_AT_ONCE)) {
+                    progress = "Getting artwork… $done of ${todo.size}"
+                    coroutineScope {
+                        batch.map { async(Dispatchers.IO) { artwork.fetch(it) } }.awaitAll()
+                    }
+                    done += batch.size
+                    imagesFound++
+                }
+                val without = todo.count { artwork.find(it, Art.Box) == null }
+                ProbeLog.add("Artwork: looked up ${todo.size} games, $without without box art")
+                if (retry) message = if (without == 0) "All games have artwork" else "No box art found for $without games"
+            } catch (e: IOException) {
+                ProbeLog.add("Artwork stopped: ${e.message}")
+                message = "Couldn't reach the artwork server"
+            } finally {
+                progress = null
             }
         }
     }
