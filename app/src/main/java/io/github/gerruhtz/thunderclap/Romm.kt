@@ -10,6 +10,8 @@ import java.io.InputStream
 /** A code the user enters on their RomM server to let us in, so we never see their password. */
 class RommPairing(val server: String, val userCode: String, val deviceCode: String, val page: String, val interval: Int)
 
+class RommLogin(val token: String, val canUpload: Boolean)
+
 private const val PAGE_SIZE = 500
 private const val RESOURCES = "/assets/romm/resources/"
 
@@ -39,8 +41,11 @@ class Romm(private val server: String, private val token: String) : ArtSource {
         override fun open(game: Game, art: Art): InputStream? = paths[art]?.let(::image)
     }
 
+    /** The consoles that have games. */
+    fun platforms(): List<Platform> = allPlatforms().filter { it.count > 0 }
+
     /** The consoles we know, in our own order. */
-    fun platforms(): List<Platform> {
+    fun allPlatforms(): List<Platform> {
         val text = httpGet("$server/api/platforms", token)?.use { it.readBytes().decodeToString() }
             ?: throw IOException("No console list")
         return parse {
@@ -48,26 +53,95 @@ class Romm(private val server: String, private val token: String) : ArtSource {
                 val console = console(json, "fs_slug", "slug") ?: return@mapNotNull null
                 Platform(json.getInt("id"), console, json.optInt("rom_count"))
             }
-        }.filter { it.count > 0 }.sortedBy { consoles.indexOf(it.console) }
+        }.sortedBy { consoles.indexOf(it.console) }
     }
 
     fun games(platform: Platform): List<RemoteGame> {
         val found = roms("platform_ids=${platform.id}&with_provider_metadata=false")
-            .filter { !it.optBoolean("missing_from_fs") && it.optBoolean("has_file_on_disk", true) }
-            .associate { json ->
-                val name = json.optString("fs_name")
-                val game = Game("$REMOTE${json.getInt("id")}", safeFileName(name), cleanTitle(name), platform.console.id)
-                game.uri to RemoteGame(
-                    id = json.getInt("id"),
-                    game = game,
-                    serverName = name,
-                    size = json.optLong("fs_size_bytes"),
-                    cover = ownPath(json.text("path_cover_large")),
-                    smallCover = ownPath(json.text("path_cover_small")),
-                    singleFile = json.optBoolean("has_simple_single_file", !json.optBoolean("multi")),
-                )
-            }
+            .filter(::isThere)
+            .map { remoteGame(it, platform.console) }
+            .associateBy { it.game.uri }
         return inOrder(found.values.map { it.game }).map { found.getValue(it.uri).copy(game = it) }
+    }
+
+    /** The number of every game RomM has as a single file, by [Game.fileKey]. */
+    fun catalog(): Map<String, Int> = roms("with_provider_metadata=false").filter(::isThere).mapNotNull { json ->
+        console(json, "platform_fs_slug", "platform_slug")?.let { remoteGame(json, it) }
+    }.filter { it.singleFile }.associate { it.game.fileKey to it.id }
+
+    fun find(platform: Platform, game: Game): Int? =
+        games(platform).find { it.singleFile && it.game.fileKey == game.fileKey }?.id
+
+    /** Whether game number [id] still is [game]. */
+    fun has(id: Int, game: Game): Boolean {
+        val json = httpGet("$server/api/roms/$id", token)?.let(::json) ?: return false
+        val console = consoleById(game.consoleId) ?: return false
+        return isThere(json) && remoteGame(json, console).let { it.singleFile && it.game.fileKey == game.fileKey }
+    }
+
+    fun checksum(id: Int): String? = httpGet("$server/api/roms/$id", token)?.let(::json)?.text("md5_hash")
+
+    fun read(id: Int, game: Game): InputStream =
+        httpGet("$server/api/roms/$id/content/${Uri.encode(game.fileName)}", token) ?: throw IOException("RomM lost the game")
+
+    /** Null when there is a file with this name already. */
+    fun startUpload(platform: Platform, game: Game, chunks: Int): String? {
+        val headers = mapOf(
+            "x-upload-platform" to "${platform.id}",
+            // The real name goes in the body, as headers can't hold every letter.
+            "x-upload-filename" to "game",
+            "x-upload-total-size" to "${game.size}",
+            "x-upload-total-chunks" to "$chunks",
+        )
+        val answer = try {
+            httpPost("$server/api/roms/upload/start", JSONObject().put("filename", game.fileName).toString(), token, headers)
+        } catch (e: HttpException) {
+            if (e.status in listOf(400, 409) && "already exists" in e.body) return null
+            if (e.status == 400) ProbeLog.add("RomM refused the upload: ${e.body}")
+            throw e
+        }
+        return parse { JSONObject(answer).getString("upload_id") }
+    }
+
+    fun sendChunk(upload: String, index: Int, bytes: ByteArray) =
+        httpSend("PUT", "$server/api/roms/upload/$upload", token, bytes, mapOf("x-chunk-index" to "$index"))
+
+    fun completeUpload(upload: String) =
+        httpSend("POST", "$server/api/roms/upload/$upload/complete", token, ByteArray(0), emptyMap(), patient = true)
+
+    fun cancelUpload(upload: String) =
+        httpSend("POST", "$server/api/roms/upload/$upload/cancel", token, ByteArray(0), emptyMap())
+
+    /** Looks for new files. Null when RomM is already scanning. */
+    fun startScan(platform: Platform): String? {
+        val body = JSONObject().put("type", "quick").put("platforms", JSONArray(listOf(platform.id)))
+        return try {
+            parse { JSONObject(httpPost("$server/api/tasks/scan", body.toString(), token)).getString("task_id") }
+        } catch (e: HttpException) {
+            if (e.status == 409) null else throw e
+        }
+    }
+
+    fun isScanDone(task: String): Boolean {
+        val status = httpGet("$server/api/tasks/$task", token)?.let(::json)?.optString("status")
+        return status == null || status in listOf("finished", "failed", "stopped", "canceled")
+    }
+
+    private fun isThere(json: JSONObject) = !json.optBoolean("missing_from_fs") && json.optBoolean("has_file_on_disk", true)
+
+    private fun remoteGame(json: JSONObject, console: Console): RemoteGame {
+        val id = json.getInt("id")
+        val name = json.optString("fs_name")
+        val size = json.optLong("fs_size_bytes")
+        return RemoteGame(
+            id = id,
+            game = Game("$REMOTE$id", safeFileName(name), cleanTitle(name), console.id, size = size),
+            serverName = name,
+            size = size,
+            cover = ownPath(json.text("path_cover_large")),
+            smallCover = ownPath(json.text("path_cover_small")),
+            singleFile = json.optBoolean("has_simple_single_file", !json.optBoolean("multi")),
+        )
     }
 
     /** The game itself, from byte [have] on if possible. */
@@ -119,8 +193,13 @@ class Romm(private val server: String, private val token: String) : ArtSource {
     }
 
     companion object {
-        /** Starts pairing. The user approves it in their browser. */
-        fun pair(address: String, deviceId: String): RommPairing {
+        private val READ = listOf("roms.read", "platforms.read")
+
+        /** A new file is only a game after a scan, which is a task. */
+        private val UPLOAD = listOf("roms.write", "tasks.run")
+
+        /** Starts pairing. The user approves it in their browser. Only asks to [upload] when needed. */
+        fun pair(address: String, deviceId: String, upload: Boolean): RommPairing {
             val server = serverUrl(address)
             val answer = httpPost(
                 "$server/api/auth/device/init",
@@ -129,7 +208,7 @@ class Romm(private val server: String, private val token: String) : ArtSource {
                     .put("name", "Thunderclap")
                     .put("client", "thunderclap")
                     .put("platform", "android")
-                    .put("requested_scopes", JSONArray(listOf("roms.read", "platforms.read")))
+                    .put("requested_scopes", JSONArray(if (upload) READ + UPLOAD else READ))
                     .toString(),
             )
             return parse {
@@ -145,11 +224,16 @@ class Romm(private val server: String, private val token: String) : ArtSource {
             }
         }
 
-        /** The token once the user approved, or null while they have not answered. */
-        fun token(pairing: RommPairing): String? = try {
+        /** The login once the user approved, or null while they have not answered. */
+        fun login(pairing: RommPairing): RommLogin? = try {
             val body = JSONObject().put("device_code", pairing.deviceCode).toString()
             val answer = httpPost("${pairing.server}/api/auth/device/token", body)
-            parse { JSONObject(answer).getString("access_token") }
+            parse {
+                val json = JSONObject(answer)
+                val scopes = json.optJSONArray("scopes") ?: JSONArray()
+                val allowed = List(scopes.length()) { scopes.getString(it) }
+                RommLogin(json.getString("access_token"), canUpload = allowed.containsAll(UPLOAD))
+            }
         } catch (e: HttpException) {
             val waiting = "authorization_pending" in e.body || "slow_down" in e.body || e.status == 429
             if (waiting) null else throw e

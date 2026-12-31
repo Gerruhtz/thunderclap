@@ -18,6 +18,14 @@ version yet.
 
 ## Features
 
+### Look and Feel
+- Option 1:
+  - Tabbed layout (Games, Android Apps, RetroAchievements, RomM library, Settings )
+  - Navigation on top screen
+- Option 2:
+  - Tiles on bottom screen
+  - Hero Art on top screen per game or console
+
 ### ROM discovery and smart folders
 
 - The user picks one or more ROM folders.
@@ -49,6 +57,9 @@ version yet.
 - Optional: everything else works without it.
 - Connect to the user's [RomM](https://romm.app) server.
 - Browse the library and download games.
+- Show whether a game on the device came from RomM or was added manually.
+- Free up space: delete a game that RomM has, or upload it to RomM first. Never
+  delete one before checking that RomM has an exact copy.
 - Sync saves and save states, without ever silently losing progress when two
   devices have changed the same save.
 

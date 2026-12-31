@@ -17,6 +17,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import org.json.JSONException
+import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 
@@ -37,18 +39,44 @@ data class RemoteGame(
 
 sealed interface DownloadState {
     data object Waiting : DownloadState
-    data class Running(val done: Long, val total: Long) : DownloadState {
+
+    /** Something RomM does, so we don't know how far it is. */
+    data class Busy(val what: String) : DownloadState
+
+    data class Running(val done: Long, val total: Long, val verb: String = "Downloading") : DownloadState {
         val percent: Int get() = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else 0
     }
+
     data class Failed(val reason: String) : DownloadState
+
+    val label: String
+        get() = when (this) {
+            Waiting -> "Waiting"
+            is Busy -> what
+            is Running -> "$verb $percent%"
+            is Failed -> reason
+        }
 }
 
-/** What is on the user's RomM server, and the downloads from it. Main thread only. */
+val DownloadState?.isActive: Boolean get() = this != null && this !is DownloadState.Failed
+
+/** Something that takes a while, one at a time. [key] is the game's address. */
+private class Transfer(
+    val key: String,
+    val title: String,
+    val start: DownloadState,
+    val undo: () -> Unit = {},
+    val work: suspend (Romm) -> Unit,
+)
+
+/** What is on the user's RomM server, and what goes to and from it. Main thread only. */
 class RemoteLibrary(
     private val scope: CoroutineScope,
     private val context: Context,
     private val downloader: Downloader,
+    private val mover: Mover,
     private val onDownloaded: suspend (RemoteGame) -> Unit,
+    private val onDeleted: suspend (Game) -> Unit,
 ) {
     var romm by mutableStateOf<Romm?>(null)
         private set
@@ -61,12 +89,20 @@ class RemoteLibrary(
 
     private val games = mutableStateMapOf<Int, List<RemoteGame>>()
     private val byUri = mutableMapOf<String, RemoteGame>()
-    private val downloads = mutableStateMapOf<Int, DownloadState>()
-    private val names = mutableMapOf<Int, String>()
-    private val queue = ArrayDeque<RemoteGame>()
+    private val transfers = mutableStateMapOf<String, DownloadState>()
+    private val titles = mutableMapOf<String, String>()
+    private val queue = ArrayDeque<Transfer>()
+
+    /** The files RomM has, by [Game.fileKey]. Kept on disk, so we also know without a connection. */
+    private var catalog by mutableStateOf<Map<String, Int>?>(null)
+    private val catalogFile = File(context.filesDir, "romm-catalog.json")
+    private var cataloging: Job? = null
+
+    @Volatile
+    private var shown = 0L
     private var loading: Job? = null
     private var worker: Job? = null
-    private var running: Pair<Int, Job>? = null
+    private var running: Pair<String, Job>? = null
 
     private val covers = File(context.cacheDir, "covers")
     private val coverRequests = Semaphore(COVERS_AT_ONCE)
@@ -78,11 +114,28 @@ class RemoteLibrary(
         games.clear()
         byUri.clear()
         status = null
+        cataloging?.cancel()
+        catalog = null
+        if (server == null) {
+            catalogFile.delete()
+            return
+        }
+        scope.launch {
+            val known = withContext(Dispatchers.IO) { readCatalog() }
+            if (catalog == null) catalog = known
+            refreshCatalog(force = false)
+        }
+    }
+
+    private fun readCatalog(): Map<String, Int>? = try {
+        JSONObject(catalogFile.readText()).let { json -> json.keys().asSequence().associateWith { json.getInt(it) } }
+    } catch (e: IOException) {
+        null
+    } catch (e: JSONException) {
+        null
     }
 
     fun games(platform: Platform): List<RemoteGame> = games[platform.id].orEmpty()
-
-    fun state(remote: RemoteGame): DownloadState? = downloads[remote.id]
 
     /** Gets the list again, while the screen shows the one we already had. */
     fun load(platform: Platform?) {
@@ -134,91 +187,151 @@ class RemoteLibrary(
         }
     }
 
+    /** Whether RomM has this very file. Null when we don't know. */
+    fun hasCopy(game: Game): Boolean? = if (romm == null) null else catalog?.containsKey(game.fileKey)
+
+    /** Finds out which games RomM has, but not every time. */
+    fun refreshCatalog(force: Boolean) {
+        val server = romm ?: return
+        val age = System.currentTimeMillis() - catalogFile.lastModified()
+        if (cataloging?.isActive == true || (!force && catalog != null && age in 0..CATALOG_MS)) return
+        cataloging = scope.launch {
+            try {
+                val found = withContext(Dispatchers.IO) { server.catalog() }
+                keepCatalog(found)
+                ProbeLog.add("RomM has ${found.size} games to compare with")
+            } catch (e: IOException) {
+                ProbeLog.add("Couldn't compare with RomM: ${e.message}")
+            }
+        }
+    }
+
+    private suspend fun keepCatalog(found: Map<String, Int>) {
+        catalog = found
+        withContext(Dispatchers.IO) { catalogFile.writeText(JSONObject(found).toString()) }
+    }
+
     fun download(remote: RemoteGame) {
-        val state = downloads[remote.id]
+        val started = SystemClock.elapsedRealtime()
+        add(
+            Transfer(
+                key = remote.game.uri,
+                title = remote.game.title,
+                start = DownloadState.Running(0, remote.size),
+                undo = { downloader.discard(remote) },
+            ) { server ->
+                save(server, remote)
+                catalog?.let { keepCatalog(it + (remote.game.fileKey to remote.id)) }
+                onDownloaded(remote)
+                ProbeLog.add("Downloaded ${remote.size} bytes in ${(SystemClock.elapsedRealtime() - started) / 1000} s")
+            },
+        )
+    }
+
+    /** Deletes a game here that RomM has a copy of. */
+    fun deleteLocal(game: Game) = add(
+        Transfer(game.uri, game.title, DownloadState.Running(0, game.size, "Checking")) { server ->
+            val id = catalog?.get(game.fileKey) ?: throw DownloadRefused("RomM doesn't have this game")
+            mover.delete(server, game, id) { show(game.uri, it) }
+            onDeleted(game)
+        },
+    )
+
+    /** Uploads a game to RomM, and then deletes it here. */
+    fun moveToRomm(game: Game) = add(
+        Transfer(game.uri, game.title, DownloadState.Running(0, game.size, "Uploading")) { server ->
+            mover.move(server, game) { show(game.uri, it) }
+            onDeleted(game)
+            refreshCatalog(force = true)
+        },
+    )
+
+    fun state(uri: String): DownloadState? = transfers[uri]
+
+    fun cancel(uri: String) {
+        queue.removeAll { it.key == uri }
+        running?.let { (key, job) -> if (key == uri) job.cancel() }
+        transfers.remove(uri)
+    }
+
+    /** What is going on, or null when nothing is. */
+    val summary: String?
+        get() {
+            val waiting = transfers.values.count { it is DownloadState.Waiting }
+            val (key, state) = transfers.entries.find { it.value is DownloadState.Running || it.value is DownloadState.Busy }
+                ?: return if (waiting > 0) "Starting" else null
+            val more = if (waiting > 0) "  ·  $waiting more" else ""
+            return "${titles[key]}  ·  ${state.label}$more"
+        }
+
+    private fun add(transfer: Transfer) {
+        val state = transfers[transfer.key]
         if (state != null && state !is DownloadState.Failed) return
-        downloads[remote.id] = DownloadState.Waiting
-        names[remote.id] = remote.game.title
-        queue += remote
+        transfers[transfer.key] = DownloadState.Waiting
+        titles[transfer.key] = transfer.title
+        queue += transfer
         if (worker?.isActive != true) worker = scope.launch { work() }
         DownloadService.start(context)
     }
-
-    fun cancel(remote: RemoteGame) {
-        queue.removeAll { it.id == remote.id }
-        running?.let { (id, job) -> if (id == remote.id) job.cancel() }
-        downloads.remove(remote.id)
-    }
-
-    /** What is being downloaded, or null when nothing is. */
-    val summary: String?
-        get() {
-            val waiting = downloads.values.count { it is DownloadState.Waiting }
-            val (id, state) = downloads.entries.find { it.value is DownloadState.Running }
-                ?: return if (waiting > 0) "Starting download" else null
-            val more = if (waiting > 0) "  ·  $waiting more" else ""
-            return "${names[id]}  ·  ${(state as DownloadState.Running).percent}%$more"
-        }
 
     private suspend fun work() {
         while (queue.isNotEmpty()) {
             val next = queue.removeFirst()
             // A job of its own, so cancelling one leaves the rest of the queue alone.
             val job = scope.launch { run(next) }
-            running = next.id to job
+            running = next.key to job
             job.join()
             running = null
         }
     }
 
-    private suspend fun run(remote: RemoteGame) {
+    private suspend fun run(transfer: Transfer) {
         val server = romm
         if (server == null) {
-            downloads[remote.id] = DownloadState.Failed("RomM is not connected")
+            transfers[transfer.key] = DownloadState.Failed("RomM is not connected")
             return
         }
-        downloads[remote.id] = DownloadState.Running(0, remote.size)
-        val started = SystemClock.elapsedRealtime()
+        transfers[transfer.key] = transfer.start
         try {
-            save(server, remote)
-            onDownloaded(remote)
-            downloads.remove(remote.id)
-            ProbeLog.add("Downloaded ${remote.size} bytes in ${(SystemClock.elapsedRealtime() - started) / 1000} s")
+            transfer.work(server)
+            transfers.remove(transfer.key)
         } catch (e: CancellationException) {
-            withContext(NonCancellable + Dispatchers.IO) { downloader.discard(remote) }
+            withContext(NonCancellable + Dispatchers.IO) { transfer.undo() }
             throw e
         } catch (e: IOException) {
-            ProbeLog.add("Download failed: ${e.message}")
-            downloads[remote.id] = DownloadState.Failed(explain(e))
+            ProbeLog.add("Transfer failed: ${e.message}")
+            transfers[transfer.key] = DownloadState.Failed(explain(e))
         } catch (e: SecurityException) {
-            ProbeLog.add("Download refused: ${e.message}")
-            downloads[remote.id] = DownloadState.Failed("Can't write to the ROM folder")
+            ProbeLog.add("Transfer refused: ${e.message}")
+            transfers[transfer.key] = DownloadState.Failed("Can't write to the ROM folder")
         }
+    }
+
+    /** From any thread, and often, so not every step gets shown. */
+    private fun show(key: String, state: DownloadState) {
+        val now = SystemClock.elapsedRealtime()
+        if (state is DownloadState.Running && now - shown < PROGRESS_MS) return
+        shown = now
+        // Not when it was cancelled in the meantime.
+        scope.launch { if (transfers[key].isActive) transfers[key] = state }
     }
 
     /** Carries on where it was after a lost connection, such as when the device slept. */
     private suspend fun save(server: Romm, remote: RemoteGame) {
+        val key = remote.game.uri
         var reached = 0L
         var failures = 0
         while (true) {
             try {
                 return withContext(Dispatchers.IO) {
-                    var shown = 0L
-                    downloader.save(server, remote) progress@{ done, total ->
+                    downloader.save(server, remote) { done, total ->
                         ensureActive()
-                        val now = SystemClock.elapsedRealtime()
-                        if (now - shown < PROGRESS_MS) return@progress
-                        shown = now
-                        scope.launch {
-                            if (downloads[remote.id] is DownloadState.Running) {
-                                downloads[remote.id] = DownloadState.Running(done, total)
-                            }
-                        }
+                        show(key, DownloadState.Running(done, total))
                     }
                 }
             } catch (e: IOException) {
                 if (e is HttpException || e is DownloadRefused) throw e
-                val now = (downloads[remote.id] as? DownloadState.Running)?.done ?: 0
+                val now = (transfers[key] as? DownloadState.Running)?.done ?: 0
                 failures = if (now > reached) 1 else failures + 1
                 reached = maxOf(reached, now)
                 if (failures > RETRIES) throw e
@@ -237,6 +350,7 @@ class RemoteLibrary(
 
     private companion object {
         const val COVERS_AT_ONCE = 4
+        const val CATALOG_MS = 60 * 60 * 1000L
         const val PROGRESS_MS = 500L
         const val RETRIES = 5
         const val RETRY_MS = 3000L

@@ -1,6 +1,7 @@
 package io.github.gerruhtz.thunderclap
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -57,5 +58,27 @@ class DownloadTest {
         assertEquals(2, letterJump(titles, 4, forward = false))
         assertEquals(0, letterJump(titles, 1, forward = false))
         assertEquals(0, letterJump(emptyList(), 0, forward = true))
+    }
+
+    @Test
+    fun `uploads are cut up the way RomM expects`() {
+        for (total in listOf(1L, 16L * 1024 * 1024, 16L * 1024 * 1024 + 1, 100_000_007L, 13_248_000_123L)) {
+            val chunks = Chunks(total)
+            val sizes = (0 until chunks.count).map { chunks.size(it).toLong() }
+            // RomM's own rule: every part is ceil(total / count), the last gets the rest.
+            val expected = (total + chunks.count - 1) / chunks.count
+            assertEquals(total, sizes.sum())
+            assertEquals(List(chunks.count - 1) { expected }, sizes.dropLast(1))
+            assertEquals(true, sizes.all { it in 1..64L * 1024 * 1024 })
+        }
+    }
+
+    @Test
+    fun `only the same file counts as a copy`() {
+        val here = Game("content:1", "Game (USA).zip", "Game", "gba", size = 100)
+        assertEquals(here.fileKey, here.copy(uri = "romm:1", fileName = "GAME (USA).zip").fileKey)
+        for (other in listOf(here.copy(size = 101), here.copy(consoleId = "gb"), here.copy(fileName = "Game (Europe).zip"))) {
+            assertNotEquals(here.fileKey, other.fileKey)
+        }
     }
 }

@@ -32,12 +32,28 @@ fun httpResume(url: String, token: String, have: Long, version: String?): Resume
     return Resumed(connection.inputStream, start, total, connection.getHeaderField("ETag"))
 }
 
-fun httpPost(url: String, json: String): String = request(url, null) {
+fun httpPost(url: String, json: String, token: String? = null, headers: Map<String, String> = emptyMap()): String = request(url, token) {
     requestMethod = "POST"
     doOutput = true
     setRequestProperty("Content-Type", "application/json")
+    headers.forEach(::setRequestProperty)
     outputStream.use { it.write(json.toByteArray()) }
 }.use { it.readBytes().decodeToString() }
+
+/** Waits long for an answer when [patient], for work that takes the server a while. */
+fun httpSend(method: String, url: String, token: String, bytes: ByteArray, headers: Map<String, String>, patient: Boolean = false) {
+    request(url, token) {
+        requestMethod = method
+        if (patient) readTimeout = PATIENT_MS
+        doOutput = true
+        setFixedLengthStreamingMode(bytes.size)
+        setRequestProperty("Content-Type", "application/octet-stream")
+        headers.forEach(::setRequestProperty)
+        outputStream.use { it.write(bytes) }
+    }.close()
+}
+
+private const val PATIENT_MS = 15 * 60 * 1000
 
 private fun request(url: String, token: String?, prepare: HttpURLConnection.() -> Unit): InputStream =
     connect(url, token, prepare).inputStream

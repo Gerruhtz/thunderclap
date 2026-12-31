@@ -36,6 +36,12 @@ enum class Layout(val label: String) {
     BrowseOnBottom("Browse on the bottom screen"),
 }
 
+/** Where a game on this device comes from. */
+enum class Source(val label: String) {
+    RomM("From RomM"),
+    Manual("Added manually"),
+}
+
 sealed interface Page {
     data object Consoles : Page
 
@@ -142,6 +148,9 @@ object Home {
     private var waitingForFolder: RemoteGame? = null
     private val scanning = Mutex()
 
+    /** The upload that waits for RomM's owner to allow it. */
+    private var waitingForApproval: Game? = null
+
     private var games by mutableStateOf(emptyList<Game>())
     private var hasRoots by mutableStateOf(false)
     private var lastPlayed by mutableStateOf<String?>(null)
@@ -207,7 +216,7 @@ object Home {
         artwork = Artwork(context)
         jingles = Jingles(context)
         jinglesOn = store.jinglesOn()
-        remote = RemoteLibrary(scope, context, Downloader(context, store), ::addDownloaded)
+        remote = RemoteLibrary(scope, context, Downloader(context, store), Mover(context), ::addDownloaded, ::removeDeleted)
         loadSources()
         scope.launch { followJingles() }
         hasRoots = store.roots().isNotEmpty()
@@ -268,24 +277,30 @@ object Home {
     fun details(tile: Tile): String {
         val game = tile.game ?: return ""
         val console = consoleById(game.consoleId)?.name
-        if (tile !is Tile.OfRemote) return "$console  ·  ${emulatorName(game)}"
-        val state = when (val state = remote.state(tile.remote)) {
-            DownloadState.Waiting -> "Waiting to download"
-            is DownloadState.Running -> "Downloading ${state.percent}%"
-            is DownloadState.Failed -> state.reason
-            null -> if (localCopy(tile.remote) != null) "On this device" else "On RomM"
-        }
+        val transfer = remote.state(game.uri) ?: (tile as? Tile.OfRemote)?.let { localCopy(it.remote) }?.let { remote.state(it.uri) }
+        if (tile !is Tile.OfRemote) return "$console  ·  ${transfer?.label ?: emulatorName(game)}"
+        val state = transfer?.label ?: if (localCopy(tile.remote) != null) "On this device" else "On RomM"
         return "$console  ·  ${sizeOf(tile.remote)}  ·  $state"
     }
 
+    /** Where a game on this device comes from: RomM, or the user put it there. Null when we don't know. */
+    fun source(tile: Tile): Source? = when (tile) {
+        is Tile.OfGame -> sourceOf(tile.game)
+        is Tile.LastPlayed -> sourceOf(tile.game)
+        else -> null
+    }
+
+    private fun sourceOf(game: Game): Source? =
+        remote.hasCopy(game)?.let { if (it && game.related.isEmpty()) Source.RomM else Source.Manual }
+
     /** A mark for games on RomM: whether we have it, or how far the download is. */
     fun mark(tile: Tile): String? {
-        if (tile !is Tile.OfRemote) return null
-        return when (val state = remote.state(tile.remote)) {
-            DownloadState.Waiting -> "…"
+        val game = tile.game ?: return null
+        return when (val state = remote.state(game.uri)) {
+            DownloadState.Waiting, is DownloadState.Busy -> "…"
             is DownloadState.Running -> "${state.percent}%"
             is DownloadState.Failed -> "!"
-            null -> if (localCopy(tile.remote) != null) "✓" else null
+            null -> if (tile is Tile.OfRemote && localCopy(tile.remote) != null) "✓" else null
         }
     }
 
@@ -309,7 +324,7 @@ object Home {
         localNames[remote.game.consoleId to remote.game.fileName.nameKey()]
 
     private fun isDownloading(game: RemoteGame): Boolean =
-        remote.state(game).let { it is DownloadState.Waiting || it is DownloadState.Running }
+        remote.state(game.game.uri).isActive
 
     private fun sizeOf(remote: RemoteGame): String = Formatter.formatShortFileSize(context, remote.size)
 
@@ -418,6 +433,7 @@ object Home {
                 pairingJob?.cancel()
                 pairing = null
                 account = null
+                waitingForApproval = null
             }
             drawerOpen -> drawerOpen = false
             menu != null -> menu = null
@@ -453,19 +469,78 @@ object Home {
         val local = localCopy(game)
         return Menu(
             game.game.title,
-            listOf(
-                when {
-                    isDownloading(game) -> MenuItem("Cancel download") { remote.cancel(game) }
-                    local != null -> MenuItem("Play") { play(it, local) }
-                    else -> MenuItem("Download (${sizeOf(game)})") { download(game) }
+            when {
+                isDownloading(game) -> listOf(MenuItem("Cancel download") { remote.cancel(game.game.uri) })
+                local != null -> listOf(MenuItem("Play") { play(it, local) }) + moveItems(local)
+                else -> listOf(MenuItem("Download (${sizeOf(game)})") { download(game) })
+            },
+        )
+    }
+
+    /** Frees up space: every game that goes is on RomM. */
+    private fun moveItems(game: Game): List<MenuItem> {
+        val state = remote.state(game.uri)
+        if (state.isActive) return listOf(MenuItem("Cancel (${state?.label})") { remote.cancel(game.uri) })
+        val size = Formatter.formatShortFileSize(context, game.size)
+        return when (sourceOf(game)) {
+            Source.RomM -> listOf(
+                MenuItem("Delete from this device") {
+                    confirm("Delete ${game.title}? It stays on RomM.", "Delete ($size)") { withWriteAccess { remote.deleteLocal(game) } }
                 },
+            )
+            Source.Manual -> listOf(
+                MenuItem("Move to RomM") {
+                    if (game.related.isNotEmpty()) {
+                        message = "Games made of several files can't be moved to RomM yet"
+                    } else {
+                        confirm("Upload ${game.title} to RomM and then delete it here?", "Move ($size)") {
+                            withWriteAccess { moveToRomm(game) }
+                        }
+                    }
+                },
+            )
+            null -> emptyList()
+        }
+    }
+
+    private fun confirm(question: String, yes: String, run: (HomeActivity) -> Unit) {
+        menuSelection = 0
+        menu = Menu(question, listOf(MenuItem("Cancel") {}, MenuItem(yes, run = run)))
+    }
+
+    private fun withWriteAccess(run: () -> Unit) {
+        if (store.canSave()) run() else message = "Choose your ROM folder again in Settings, Add ROM folder"
+    }
+
+    private fun moveToRomm(game: Game) {
+        if (store.canUpload()) {
+            remote.moveToRomm(game)
+            return
+        }
+        val (server, _) = store.login(Account.RomM) ?: return
+        menuSelection = 0
+        menu = Menu(
+            "RomM only lets Thunderclap look and download. Ask it to allow uploads too?",
+            listOf(
+                MenuItem("Ask RomM") {
+                    waitingForApproval = game
+                    account = Account.RomM
+                    connectRomm(server, upload = true)
+                },
+                MenuItem("Cancel") {},
             ),
         )
+    }
+
+    private suspend fun removeDeleted(game: Game) {
+        scan()
+        message = "${game.title} is now only on RomM"
     }
 
     /** Shows a new game right away, and gets its artwork. */
     private suspend fun addDownloaded(downloaded: RemoteGame) {
         scan()
+        remote.refreshCatalog(force = false)
         val game = localCopy(downloaded) ?: return
         val from = sources.map { (it as? Romm)?.artFor(downloaded) ?: it }
         scope.launch {
@@ -583,7 +658,7 @@ object Home {
         val installed = installedEmulators(context, game.consoleId)
         return Menu(
             game.title,
-            listOf(MenuItem("Play") { play(it, game) }) + jingleItems(game) +
+            listOf(MenuItem("Play") { play(it, game) }) + moveItems(game) + jingleItems(game) +
                 installed.map { emulator ->
                     MenuItem("This game: ${emulator.name}", emulator == current) {
                         store.chooseForGame(game, emulator)
@@ -632,6 +707,7 @@ object Home {
                 progress = null
             }
             if (canDownload()) getArtwork(retry = false)
+            remote.refreshCatalog(force = !quiet)
         }
     }
 
@@ -688,20 +764,26 @@ object Home {
         remote.connect(romm)
     }
 
-    fun connectRomm(address: String) {
+    fun connectRomm(address: String, upload: Boolean = false) {
         message = "Connecting…"
         pairingJob?.cancel()
         pairingJob = scope.launch {
             try {
-                val started = withContext(Dispatchers.IO) { Romm.pair(address, store.deviceId()) }
+                val started = withContext(Dispatchers.IO) { Romm.pair(address, store.deviceId(), upload) }
                 pairing = started
                 message = null
-                var token: String? = null
-                while (token == null) {
+                var login: RommLogin? = null
+                while (login == null) {
                     delay(started.interval * 1000L)
-                    token = withContext(Dispatchers.IO) { Romm.token(started) }
+                    login = withContext(Dispatchers.IO) { Romm.login(started) }
                 }
-                finishConnecting(Account.RomM, started.server to token)
+                store.setCanUpload(login.canUpload)
+                finishConnecting(Account.RomM, started.server to login.token)
+                if (upload) {
+                    waitingForApproval?.let { if (login.canUpload) remote.moveToRomm(it) else message = "RomM didn't allow uploads" }
+                    waitingForApproval = null
+                    return@launch
+                }
                 getArtwork(retry = true, from = listOfNotNull(remote.romm))
             } catch (e: IOException) {
                 ProbeLog.add("RomM pairing failed: ${e.message}")
@@ -741,6 +823,7 @@ object Home {
     } else {
         MenuItem("Disconnect ${kind.name}", checked = true) {
             store.setLogin(kind, null)
+            if (kind == Account.RomM) store.setCanUpload(false)
             loadSources()
         }
     }

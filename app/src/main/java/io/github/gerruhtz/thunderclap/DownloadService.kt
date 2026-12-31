@@ -52,7 +52,7 @@ class DownloadService : Service() {
     private fun show(summary: String?) {
         val notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("Downloading from RomM")
+            .setContentTitle("RomM")
             .setContentText(summary)
             .setOngoing(true)
             .build()

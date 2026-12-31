@@ -59,6 +59,7 @@ class LibraryStore(private val context: Context) {
                     title = json.getString("title"),
                     consoleId = json.getString("console"),
                     related = json.getJSONArray("related").let { a -> List(a.length()) { a.getString(it) } },
+                    size = json.optLong("size"),
                 )
             }
         } catch (e: JSONException) {
@@ -78,6 +79,7 @@ class LibraryStore(private val context: Context) {
                     .put("title", it.title)
                     .put("console", it.consoleId)
                     .put("related", JSONArray(it.related))
+                    .put("size", it.size)
             },
         )
         val temporary = File(context.filesDir, "library.json.tmp")
@@ -134,6 +136,11 @@ class LibraryStore(private val context: Context) {
         .putString("${account.name}.2", login?.second)
         .apply()
 
+    /** Whether RomM's owner let us add games. */
+    fun canUpload(): Boolean = accounts.getBoolean("upload", false)
+
+    fun setCanUpload(allowed: Boolean) = accounts.edit().putBoolean("upload", allowed).apply()
+
     /** Lets a RomM server recognize this installation. */
     fun deviceId(): String = accounts.getString("device", null)
         ?: UUID.randomUUID().toString().also { accounts.edit().putString("device", it).apply() }
@@ -150,7 +157,7 @@ class LibraryStore(private val context: Context) {
     }
 
     private fun list(tree: Uri, folderId: String): List<Node> {
-        val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE)
+        val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE)
         val uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, folderId)
         val nodes = mutableListOf<Node>()
         context.contentResolver.query(uri, columns, null, null, null)?.use { cursor ->
@@ -160,6 +167,7 @@ class LibraryStore(private val context: Context) {
                     name = cursor.getString(1),
                     uri = DocumentsContract.buildDocumentUriUsingTree(tree, id).toString(),
                     isFolder = cursor.getString(2) == Document.MIME_TYPE_DIR,
+                    size = cursor.getLong(3),
                 ) { list(tree, id) }
             }
         }

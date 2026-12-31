@@ -5,6 +5,7 @@ class Node(
     val name: String,
     val uri: String,
     val isFolder: Boolean,
+    val size: Long = 0,
     private val list: () -> List<Node> = { emptyList() },
 ) {
     val children: List<Node> by lazy(list)
@@ -19,7 +20,11 @@ data class Game(
     val title: String,
     val consoleId: String,
     val related: List<String> = emptyList(),
+    val size: Long = 0,
 ) {
+    /** The same on this device and on RomM, if it is the same file. */
+    val fileKey: String get() = "$consoleId/${fileName.lowercase()}/$size"
+
     /** Whether it is on the RomM server rather than on this device. */
     val isRemote: Boolean get() = uri.startsWith(REMOTE)
 }
@@ -68,7 +73,7 @@ private fun scanFolder(folder: Node, console: Console?, depth: Int): List<Game> 
         } else {
             emptyList()
         }
-        Game(file.uri, file.name, cleanTitle(file.name), owner.id, related)
+        Game(file.uri, file.name, cleanTitle(file.name), owner.id, related, file.size)
     }
     if (depth >= MAX_DEPTH) return games
     return games + folders

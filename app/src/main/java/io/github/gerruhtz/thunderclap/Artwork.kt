@@ -78,4 +78,6 @@ class Artwork(context: Context) {
 
 /** A file name for something that isn't one. */
 fun sha1(text: String): String =
-    MessageDigest.getInstance("SHA-1").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+    MessageDigest.getInstance("SHA-1").digest(text.toByteArray()).toHex()
+
+fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }

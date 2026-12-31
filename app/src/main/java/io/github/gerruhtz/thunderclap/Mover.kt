@@ -1,0 +1,152 @@
+package io.github.gerruhtz.thunderclap
+
+import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.io.InputStream
+import java.security.MessageDigest
+
+private const val CHUNK = 16 * 1024 * 1024L
+private const val READ_BUFFER = 256 * 1024
+private const val TRIES = 5
+private const val TRY_AGAIN_MS = 3000L
+private const val SCAN_CHECK_MS = 3000L
+private const val SCAN_CHECKS = 600
+
+/** How RomM wants a file cut up: every part as long as the first, except the last. */
+class Chunks(val total: Long) {
+    val count: Int = ((total + CHUNK - 1) / CHUNK).toInt()
+    private val size: Long = if (count == 0) 0 else (total + count - 1) / count
+
+    fun size(index: Int): Int = (if (index < count - 1) size else total - size * (count - 1)).toInt()
+}
+
+/** Moves games from this device to RomM. Never deletes one that RomM doesn't have an exact copy of. */
+class Mover(private val context: Context) {
+    /** Deletes [game], which RomM should have as number [id]. */
+    suspend fun delete(romm: Romm, game: Game, id: Int, report: (DownloadState) -> Unit) {
+        val there = io { romm.has(id, game) }
+        if (!there) throw DownloadRefused("RomM no longer has this game, so it stays here")
+        val sum = open(game).use { checksum(it, game.size, report) }
+        deleteIfSame(romm, game, id, sum, report)
+    }
+
+    /** Uploads [game], waits until RomM has added it, and then deletes it here. */
+    suspend fun move(romm: Romm, game: Game, report: (DownloadState) -> Unit) {
+        val platform = io { romm.allPlatforms() }.filter { it.console.id == game.consoleId }.maxByOrNull { it.count }
+            ?: throw DownloadRefused("RomM has no folder for ${consoleById(game.consoleId)?.name}")
+        // It can be there already, for example when an earlier try was interrupted.
+        val present = io { romm.find(platform, game) }
+        val sum = if (present != null) open(game).use { checksum(it, game.size, report) } else upload(romm, platform, game, report)
+        val id = present ?: waitUntilAdded(romm, platform, game, report)
+        deleteIfSame(romm, game, id, sum, report)
+    }
+
+    private suspend fun deleteIfSame(romm: Romm, game: Game, id: Int, sum: String, report: (DownloadState) -> Unit) {
+        // RomM looks inside archives, and skips the checksum for some consoles. Then read its copy back.
+        val same = io { romm.checksum(id) } == sum ||
+            io { romm.read(id, game) }.use { checksum(it, game.size, report) } == sum
+        if (!same) throw DownloadRefused("RomM's copy is different, so the game stays here")
+        io {
+            if (!DocumentsContract.deleteDocument(context.contentResolver, Uri.parse(game.uri))) {
+                throw DownloadRefused("Android didn't delete the game")
+            }
+        }
+    }
+
+    private suspend fun upload(romm: Romm, platform: Platform, game: Game, report: (DownloadState) -> Unit): String {
+        val chunks = Chunks(game.size)
+        // Null when RomM has a file with this name, which it may not have added yet.
+        val upload = io { romm.startUpload(platform, game, chunks.count) }
+            ?: return open(game).use { checksum(it, game.size, report) }
+        val digest = MessageDigest.getInstance("MD5")
+        try {
+            open(game).use { input ->
+                var done = 0L
+                for (index in 0 until chunks.count) {
+                    report(DownloadState.Running(done, game.size, "Uploading"))
+                    val bytes = io { input.readNBytes(chunks.size(index)) }
+                    if (bytes.size != chunks.size(index)) throw DownloadRefused("The game changed during the upload")
+                    digest.update(bytes)
+                    persist { romm.sendChunk(upload, index, bytes) }
+                    done += bytes.size
+                }
+            }
+        } catch (e: Exception) {
+            // Also when cancelled, as RomM would keep the parts for a day.
+            withContext(NonCancellable + Dispatchers.IO) {
+                try {
+                    romm.cancelUpload(upload)
+                } catch (e: IOException) {
+                    ProbeLog.add("Couldn't cancel the upload: ${e.message}")
+                }
+            }
+            throw e
+        }
+        report(DownloadState.Busy("RomM is saving it"))
+        try {
+            io { romm.completeUpload(upload) }
+        } catch (e: IOException) {
+            // It may be done all the same. We look for the game before deleting anything.
+            ProbeLog.add("No answer after the upload: ${e.message}")
+        }
+        return digest.digest().toHex()
+    }
+
+    /** RomM only knows a new file once it has scanned for it. */
+    private suspend fun waitUntilAdded(romm: Romm, platform: Platform, game: Game, report: (DownloadState) -> Unit): Int {
+        report(DownloadState.Busy("RomM is adding it"))
+        repeat(TRIES) { attempt ->
+            // No scan when another one is running, which may find it as well.
+            val scan = persist { romm.startScan(platform) }
+            if (scan != null) {
+                var checks = 0
+                while (checks++ < SCAN_CHECKS && !persist { romm.isScanDone(scan) }) delay(SCAN_CHECK_MS)
+            }
+            persist { romm.find(platform, game) }?.let { return it }
+            delay(TRY_AGAIN_MS * (attempt + 1))
+        }
+        throw DownloadRefused("RomM didn't add the game, so it stays here")
+    }
+
+    private suspend fun checksum(input: InputStream, size: Long, report: (DownloadState) -> Unit): String = withContext(Dispatchers.IO) {
+        val digest = MessageDigest.getInstance("MD5")
+        val buffer = ByteArray(READ_BUFFER)
+        var done = 0L
+        while (true) {
+            ensureActive()
+            val count = input.read(buffer)
+            if (count < 0) break
+            digest.update(buffer, 0, count)
+            done += count
+            report(DownloadState.Running(done, size, "Checking"))
+        }
+        digest.digest().toHex()
+    }
+
+    private suspend fun open(game: Game): InputStream = io {
+        context.contentResolver.openInputStream(Uri.parse(game.uri)) ?: throw IOException("Can't open the game")
+    }
+
+    /** Tries a few times when the connection is lost. */
+    private suspend fun <T> persist(block: () -> T): T {
+        repeat(TRIES - 1) { attempt ->
+            try {
+                return io(block)
+            } catch (e: IOException) {
+                if (e is HttpException || e is DownloadRefused) throw e
+                ProbeLog.add("RomM didn't answer, trying again: ${e.message}")
+                delay(TRY_AGAIN_MS * (attempt + 1))
+            }
+        }
+        return io(block)
+    }
+
+    private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
+}

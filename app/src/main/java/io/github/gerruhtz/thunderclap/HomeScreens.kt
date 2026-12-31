@@ -114,7 +114,7 @@ private fun TilesPage(activity: HomeActivity) {
             is Tile.AllGames -> games(tile.count)
             is Tile.OfConsole -> games(tile.count)
             is Tile.OfPlatform -> games(tile.platform.count)
-            Tile.Remote -> Home.downloadSummary?.let { "Downloading $it" } ?: "Games on your server"
+            Tile.Remote -> Home.downloadSummary ?: "Games on your server"
             else -> null
         }
         val hints = when (tile) {
@@ -226,7 +226,10 @@ private fun TileCard(tile: Tile, selected: Boolean, modifier: Modifier) {
                     GameImage(tile.cover, Art.Box, Art.Screen, SMALL, Modifier.fillMaxSize(), alpha = 0.25f)
                     Symbol(tile.console.short)
                 }
-                is Tile.OfGame -> GameImage(tile.game, Art.Box, Art.Screen, SMALL, Modifier.fillMaxSize())
+                is Tile.OfGame -> {
+                    GameImage(tile.game, Art.Box, Art.Screen, SMALL, Modifier.fillMaxSize())
+                    Home.mark(tile)?.let { Mark(it, Modifier.align(Alignment.TopEnd)) }
+                }
                 is Tile.OfRemote -> {
                     GameImage(tile.remote.game, Art.Box, Art.Screen, SMALL, Modifier.fillMaxSize())
                     Home.mark(tile)?.let { Mark(it, Modifier.align(Alignment.TopEnd)) }
@@ -434,6 +437,25 @@ private fun ColumnScope.GameDetails(activity: HomeActivity, tile: Tile, game: Ga
         text = Home.details(tile),
         color = palette.soft,
         style = MaterialTheme.typography.bodyMedium,
+    )
+    Home.source(tile)?.let { SourceLabel(it) }
+}
+
+/** Filled for RomM and outlined for manual, so you see the difference at a glance. */
+@Composable
+private fun SourceLabel(source: Source) {
+    val shape = RoundedCornerShape(12.dp)
+    val fromRomm = source == Source.RomM
+    Text(
+        text = source.label,
+        modifier = Modifier
+            .clip(shape)
+            .background(if (fromRomm) Lightning else palette.background.copy(alpha = 0.5f))
+            .border(1.dp, if (fromRomm) Lightning else palette.soft, shape)
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        color = if (fromRomm) OnLightning else palette.text,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Bold,
     )
 }
 
