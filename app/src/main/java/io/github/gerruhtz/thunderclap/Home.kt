@@ -54,6 +54,9 @@ sealed interface Page {
 
     data class RemoteGames(val platform: Platform) : Page
     data object Settings : Page
+
+    /** Games with [query] in their name, here and on RomM. */
+    data class Search(val query: String) : Page
 }
 
 /** The top screen's tabs, each starting at [home]. */
@@ -66,14 +69,14 @@ enum class Tab(val label: String, val home: Page) {
 
 val Page.tab: Tab
     get() = when (this) {
-        Page.Consoles, is Page.Games -> Tab.Games
+        Page.Consoles, is Page.Games, is Page.Search -> Tab.Games
         Page.Apps -> Tab.Apps
         Page.Remote, is Page.RemoteGames -> Tab.RomM
         Page.Settings -> Tab.Settings
     }
 
 /** Pages with one game after another, which the top screen shows as a list. */
-val Page.isList: Boolean get() = this is Page.Games || this is Page.RemoteGames
+val Page.isList: Boolean get() = this is Page.Games || this is Page.RemoteGames || this is Page.Search
 
 sealed interface Tile {
     val key: String
@@ -213,6 +216,14 @@ object Home {
     var pairing by mutableStateOf<RommPairing?>(null)
         private set
 
+    /** Whether the user is entering what to search for. */
+    var searching by mutableStateOf(false)
+        private set
+    private var searchedFrom: Page = Page.Consoles
+
+    /** Whether there is something to type in, which then needs the keyboard and controls. */
+    val typing: Boolean get() = account != null || searching
+
     /** Whether the bottom screen shows all apps instead of the selected game. */
     var drawerOpen by mutableStateOf(false)
 
@@ -233,6 +244,11 @@ object Home {
 
     /** Whether the top screen shows Thunderclap rather than a game or app. */
     var topShowing by mutableStateOf(false)
+
+    /** Whether the bottom screen was ours when Thunderclap last ran, such as before an update. */
+    var hadBottomScreen: Boolean
+        get() = store.hadBottomScreen()
+        set(value) = store.setHadBottomScreen(value)
 
     fun start(applicationContext: Context) {
         if (::context.isInitialized) return
@@ -282,6 +298,8 @@ object Home {
             Page.Apps -> apps.map { Tile.OfApp(it) }
             Page.Remote -> remote.platforms.map { Tile.OfPlatform(it) }
             is Page.RemoteGames -> remote.games(page.platform).map { Tile.OfRemote(it) }
+            is Page.Search -> games.filter { matches(it.title, page.query) }.map { Tile.OfGame(it) } +
+                remote.found.filter { localCopy(it) == null }.map { Tile.OfRemote(it) }
             Page.Settings -> settings().mapIndexed { index, item -> Tile.OfSetting(item, index) }
         }
     }
@@ -291,6 +309,7 @@ object Home {
         get() = when {
             tiles.isNotEmpty() -> null
             page.tab == Tab.RomM -> remote.status
+            page is Page.Search -> remote.status ?: "Nothing found"
             page.tab == Tab.Games && progress == null -> "No games found"
             else -> null
         }
@@ -305,8 +324,12 @@ object Home {
         val current = page
         tabPages[current.tab] = current
         page = if (tab == current.tab) tab.home else tabPages[tab] ?: tab.home
-        if (page == Page.Remote) remote.load(null)
-        if (page == Page.Apps) refreshApps()
+        when (val opened = page) {
+            Page.Remote -> remote.load(null)
+            is Page.RemoteGames -> remote.load(opened.platform)
+            Page.Apps -> refreshApps()
+            else -> {}
+        }
     }
 
     private fun nextTab(step: Int) {
@@ -408,7 +431,7 @@ object Home {
             KeyEvent.KEYCODE_BUTTON_R1 -> { { if (browsingOnBottom) jumpLetter(forward = true) else nextTab(1) } }
             KeyEvent.KEYCODE_BUTTON_L2 -> { { jumpLetter(forward = false) } }
             KeyEvent.KEYCODE_BUTTON_R2 -> { { jumpLetter(forward = true) } }
-            KeyEvent.KEYCODE_BUTTON_X -> { { openAppOnBottom(activity) } }
+            KeyEvent.KEYCODE_BUTTON_X -> { { if (selected is Tile.OfApp) openAppOnBottom(activity) else startSearch() } }
             KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_BUTTON_START -> { { openMenu() } }
             else -> return false
         }
@@ -489,6 +512,7 @@ object Home {
         message = null
         when {
             debug -> debug = false
+            searching -> searching = false
             account != null -> {
                 pairingJob?.cancel()
                 pairing = null
@@ -498,8 +522,21 @@ object Home {
             drawerOpen -> drawerOpen = false
             menu != null -> menu = null
             page is Page.RemoteGames -> page = Page.Remote
+            page is Page.Search -> page = searchedFrom
             else -> page = Page.Consoles
         }
+    }
+
+    fun startSearch() {
+        if (menu == null) searching = true
+    }
+
+    fun search(query: String) {
+        searching = false
+        if (query.isBlank()) return
+        if (page !is Page.Search) searchedFrom = page
+        remote.search(query.trim())
+        page = Page.Search(query.trim())
     }
 
     private fun download(game: RemoteGame) {

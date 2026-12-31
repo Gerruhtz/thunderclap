@@ -83,6 +83,9 @@ class RemoteLibrary(
     var platforms by mutableStateOf(emptyList<Platform>())
         private set
 
+    var found by mutableStateOf(emptyList<RemoteGame>())
+        private set
+
     /** Why there is nothing to see, if there is a reason. */
     var status by mutableStateOf<String?>(null)
         private set
@@ -156,6 +159,23 @@ class RemoteLibrary(
                 if (found == 0) "Nothing here" else null
             } catch (e: IOException) {
                 ProbeLog.add("RomM list failed: ${e.message}")
+                explain(e)
+            }
+        }
+    }
+
+    /** Looks for games by name on the server, into [found]. */
+    fun search(query: String) {
+        found = emptyList()
+        val server = romm ?: return
+        loading?.cancel()
+        status = "Searching…"
+        loading = scope.launch {
+            status = try {
+                found = withContext(Dispatchers.IO) { server.search(query) }
+                found.forEach { byUri[it.game.uri] = it }
+                null
+            } catch (e: IOException) {
                 explain(e)
             }
         }

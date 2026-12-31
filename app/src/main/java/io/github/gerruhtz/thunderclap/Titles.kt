@@ -41,6 +41,13 @@ fun titleKey(name: String): String = buildString {
 private fun plain(char: Char): Char =
     if (char.code < 128) char else Normalizer.normalize(char.toString(), Normalizer.Form.NFD)[0]
 
+/** Whether every word of [query] is somewhere in [title]. */
+fun matches(title: String, query: String): Boolean {
+    fun simple(text: String) = text.lowercase().map { if (it.isLetterOrDigit()) plain(it) else ' ' }.joinToString("")
+    val name = simple(title)
+    return simple(query).split(' ').all { it in name }
+}
+
 /** What is between round brackets, such as the region and version. */
 fun titleTags(name: String): Set<String> =
     tagPattern.findAll(name).flatMap { it.groupValues[1].split(',') }

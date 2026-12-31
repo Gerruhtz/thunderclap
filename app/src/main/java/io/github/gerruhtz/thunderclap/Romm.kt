@@ -13,6 +13,7 @@ class RommPairing(val server: String, val userCode: String, val deviceCode: Stri
 class RommLogin(val token: String, val canUpload: Boolean)
 
 private const val PAGE_SIZE = 500
+private const val SEARCH_LIMIT = 200
 private const val RESOURCES = "/assets/romm/resources/"
 
 /** The user's own RomM server. */
@@ -61,6 +62,17 @@ class Romm(private val server: String, private val token: String) : ArtSource {
             .filter(::isThere)
             .map { remoteGame(it, platform.console) }
             .associateBy { it.game.uri }
+        return inOrder(found.values.map { it.game }).map { found.getValue(it.uri).copy(game = it) }
+    }
+
+    fun search(query: String): List<RemoteGame> {
+        val url = "$server/api/roms?search_term=${Uri.encode(query)}&limit=$SEARCH_LIMIT&with_provider_metadata=false" +
+            "&with_char_index=false&with_rom_id_index=false"
+        val found = parse {
+            json(httpGet(url, token) ?: throw IOException("No answer")).getJSONArray("items").objects()
+                .filter(::isThere)
+                .mapNotNull { json -> console(json, "platform_fs_slug", "platform_slug")?.let { remoteGame(json, it) } }
+        }.associateBy { it.game.uri }
         return inOrder(found.values.map { it.game }).map { found.getValue(it.uri).copy(game = it) }
     }
 

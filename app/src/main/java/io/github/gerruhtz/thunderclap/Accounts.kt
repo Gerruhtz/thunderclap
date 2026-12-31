@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -34,12 +35,16 @@ enum class Account { RomM, SteamGridDB }
 /** Where the user connects an account. The only place with a keyboard. */
 @Composable
 fun AccountScreen(account: Account) {
-    Box(
-        modifier = Modifier.fillMaxSize().background(palette.background).safeDrawingPadding().imePadding(),
-        contentAlignment = Alignment.Center,
-    ) {
+    GlassScene(backdrop = { Box(Modifier.fillMaxSize().background(palette.background)) { Lights(Lightning) } }) {
         Column(
-            modifier = Modifier.widthIn(max = 480.dp).verticalScroll(rememberScrollState()),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .safeDrawingPadding()
+                .imePadding()
+                .widthIn(max = 520.dp)
+                .glass(PanelShape)
+                .verticalScroll(rememberScrollState())
+                .padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text("Connect ${account.name}", color = palette.text, style = MaterialTheme.typography.headlineSmall)

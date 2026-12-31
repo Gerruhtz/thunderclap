@@ -38,4 +38,11 @@ class TitlesTest {
         assertFalse(sameTitle("Super Mario Galaxy 2", "Super Mario Galaxy"))
         assertFalse(sameTitle("", "(USA)"))
     }
+
+    @Test
+    fun `search finds every word, however it is written`() {
+        assertTrue(matches("The Legend of Zelda: Link's Awakening DX", "zelda link"))
+        assertTrue(matches("Pokémon: Crystal Version", "pokemon CRYS"))
+        assertFalse(matches("Pokémon: Crystal Version", "pokemon gold"))
+    }
 }

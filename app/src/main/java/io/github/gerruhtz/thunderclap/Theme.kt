@@ -22,7 +22,12 @@ class Palette(
     val accentText: Color,
     /** How much of [background] covers artwork that has text on top. */
     val veil: Float,
+    /** The light that glass catches: how much, and on its edges. */
+    val glass: Float,
+    val edge: Color,
+    val sheen: Color = Color.White,
 ) {
+    val light: Boolean get() = text != Color.White
     val soft: Color get() = text.copy(alpha = 0.75f)
 }
 
@@ -31,9 +36,9 @@ val Lightning = Color(0xFFFFD54A)
 val OnLightning = Color(0xFF0E1020)
 
 private val palettes = mapOf(
-    Theme.Dark to Palette(Color(0xFF0E1020), Color(0xFF1B1F38), Color.White, Lightning, 0.45f),
-    Theme.Oled to Palette(Color.Black, Color(0xFF141414), Color.White, Lightning, 0.55f),
-    Theme.Light to Palette(Color(0xFFF1F3FA), Color.White, Color(0xFF14172B), Color(0xFF7A5600), 0.65f),
+    Theme.Dark to Palette(Color(0xFF0E1020), Color(0xFF1B1F38), Color.White, Lightning, 0.45f, 0.08f, Color.White.copy(alpha = 0.35f)),
+    Theme.Oled to Palette(Color.Black, Color(0xFF141414), Color.White, Lightning, 0.6f, 0.05f, Color.White.copy(alpha = 0.28f)),
+    Theme.Light to Palette(Color(0xFFF1F3FA), Color.White, Color(0xFF14172B), Color(0xFF7A5600), 0.55f, 0.35f, Color.White.copy(alpha = 0.9f)),
 )
 
 private val LocalPalette = staticCompositionLocalOf { palettes.getValue(Theme.Dark) }

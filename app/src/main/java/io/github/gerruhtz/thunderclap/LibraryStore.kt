@@ -117,6 +117,10 @@ class LibraryStore(private val context: Context) {
 
     fun setTheme(theme: Theme) = choices.edit().putString("theme", theme.name).apply()
 
+    fun hadBottomScreen(): Boolean = choices.getBoolean("bottomScreen", false)
+
+    fun setHadBottomScreen(had: Boolean) = choices.edit().putBoolean("bottomScreen", had).apply()
+
     fun jinglesOn(): Boolean = choices.getBoolean("jingles", false)
 
     fun setJinglesOn(on: Boolean) = choices.edit().putBoolean("jingles", on).apply()

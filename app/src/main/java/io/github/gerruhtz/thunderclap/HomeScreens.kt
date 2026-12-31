@@ -1,8 +1,10 @@
 package io.github.gerruhtz.thunderclap
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -31,36 +34,51 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
 import java.io.File
+import kotlinx.coroutines.delay
 
 private val Slate = Color(0xFF7C86C9)
-
-/** Behind the symbols on tiles, which are white in every theme. */
-private val TileBase = Color(0xFF14172B)
 
 private val TAB_BAR_HEIGHT = 48.dp
 
 private const val LARGE = 1000
 private const val SMALL = 300
 private const val COVER_DELAY_MS = 120L
+private const val SCENERY_DELAY_MS = 180L
+private const val SCENERY_FADE_MS = 450
+
+/** The field can only take focus after the activity has allowed it. */
+private const val FOCUS_DELAY_MS = 200L
 
 private fun consoleColor(id: String): Color = consoleById(id)?.let { Color(it.color) } ?: Slate
 
@@ -90,21 +108,64 @@ private fun games(count: Int) = if (count == 1) "1 game" else "$count games"
 /** Where you browse, on either screen. */
 @Composable
 fun BrowseScreen(activity: HomeActivity) {
-    Box(Modifier.fillMaxSize().background(palette.background)) {
+    val page = Home.page
+    val showsOne = page.isList && !Home.browsingOnBottom
+    GlassScene(backdrop = { Scenery(soft = !showsOne) }) {
         // Each page gets its own scroll position.
-        key(Home.page) {
+        key(page) {
             when {
-                Home.page == Page.Settings -> SettingsPage(activity)
-                Home.page.isList && !Home.browsingOnBottom -> GamesPage(activity)
+                page == Page.Settings -> SettingsPage(activity)
+                showsOne -> GamesPage(activity)
                 else -> TilesPage(activity)
             }
         }
         if (!Home.browsingOnBottom) TabBar(Modifier.align(Alignment.TopCenter))
         Home.emptyReason?.let {
-            Text(it, Modifier.align(Alignment.Center), color = palette.soft, style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = it,
+                modifier = Modifier.align(Alignment.Center).glass(PillShape).padding(horizontal = 24.dp, vertical = 12.dp),
+                color = palette.text,
+                style = MaterialTheme.typography.titleMedium,
+            )
         }
         Home.menu?.let { MenuPanel(activity, it) }
+        if (Home.searching) SearchPrompt()
     }
+}
+
+/** What is behind the glass: art of the selected game or console, or just light in its colour. */
+@Composable
+private fun Scenery(soft: Boolean) {
+    val tile = Home.selected
+    // Follows once the selection rests, as moving fast would only make it flicker.
+    val shown by produceState(tile, tile) {
+        if (value != tile) delay(SCENERY_DELAY_MS)
+        value = tile
+    }
+    Crossfade(shown, animationSpec = tween(SCENERY_FADE_MS), label = "scenery") { current ->
+        val game = current?.game ?: (current as? Tile.OfConsole)?.cover
+        Box(Modifier.fillMaxSize().background(palette.background)) {
+            if (game != null) Backdrop(game, soft) else Lights(current?.color() ?: Slate)
+        }
+    }
+}
+
+/** Coloured light, for when there is no art. */
+@Composable
+fun Lights(color: Color) {
+    val strength = if (palette.light) 0.35f else 0.5f
+    Box(
+        Modifier.fillMaxSize().drawBehind {
+            fun light(tint: Color, x: Float, y: Float, size: Float) {
+                val center = Offset(this.size.width * x, this.size.height * y)
+                val radius = this.size.maxDimension * size
+                drawRect(Brush.radialGradient(listOf(tint, Color.Transparent), center, radius))
+            }
+            light(color.copy(alpha = strength), 0.15f, 0.1f, 0.6f)
+            light(Color(0xFF7B3FF2).copy(alpha = strength * 0.7f), 0.9f, 0.3f, 0.5f)
+            light(Lightning.copy(alpha = strength * 0.3f), 0.55f, 1.1f, 0.5f)
+        },
+    )
 }
 
 /** Keeps a page clear of the system bars, and of the tabs if there are any. */
@@ -114,38 +175,47 @@ private fun Modifier.pagePadding(): Modifier =
 
 @Composable
 private fun TabBar(modifier: Modifier) {
-    Row(
-        modifier = modifier.safeDrawingPadding().height(TAB_BAR_HEIGHT),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ButtonHint("L1")
-        Home.tabs.forEach { tab ->
-            val selected = tab == Home.page.tab
-            Text(
-                text = tab.label,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(if (selected) Lightning else palette.panel.copy(alpha = 0.8f))
-                    .clickable { Home.openTab(tab) }
-                    .padding(horizontal = 18.dp, vertical = 8.dp),
-                color = if (selected) OnLightning else palette.text,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-            )
+    Box(modifier.safeDrawingPadding().height(TAB_BAR_HEIGHT), contentAlignment = Alignment.Center) {
+        Row(
+            modifier = Modifier.glass(PillShape).padding(horizontal = 6.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ButtonGlyph("L1")
+            Home.tabs.forEach { tab ->
+                val selected = tab == Home.page.tab
+                val background by animateColorAsState(if (selected) Lightning else Lightning.copy(alpha = 0f), label = "tab")
+                Text(
+                    text = tab.label,
+                    modifier = Modifier
+                        .clip(PillShape)
+                        .background(background)
+                        .clickable { Home.openTab(tab) }
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    color = if (selected) OnLightning else palette.text,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+            }
+            ButtonGlyph("R1")
         }
-        ButtonHint("R1")
     }
 }
 
+/** A button of the controller. */
 @Composable
-private fun ButtonHint(button: String) {
+private fun ButtonGlyph(button: String) {
     Text(
         text = button,
-        modifier = Modifier.padding(horizontal = 8.dp),
-        color = palette.soft,
+        modifier = Modifier
+            .padding(horizontal = 4.dp)
+            .clip(PillShape)
+            .background(palette.text.copy(alpha = 0.16f))
+            .padding(horizontal = 7.dp, vertical = 1.dp),
+        color = palette.text,
         style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Bold,
     )
 }
 
@@ -157,32 +227,39 @@ private fun SettingsPage(activity: HomeActivity) {
     LaunchedEffect(selection) { state.keepVisible(selection) }
     Column(Modifier.fillMaxSize().pagePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         LazyColumn(
-            modifier = Modifier.weight(1f).widthIn(max = 560.dp).padding(horizontal = 20.dp, vertical = 12.dp),
+            modifier = Modifier
+                .weight(1f)
+                .widthIn(max = 560.dp)
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .glass(PanelShape),
             state = state,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            contentPadding = PaddingValues(10.dp),
         ) {
             itemsIndexed(tiles, key = { _, tile -> tile.key }) { index, tile ->
-                val selected = index == selection
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (selected) Lightning else palette.panel)
-                        .clickable {
-                            Home.select(index)
-                            Home.activate(activity)
-                        }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                ) {
-                    val color = if (selected) OnLightning else palette.text
-                    Text(tile.label(), Modifier.weight(1f), color = color)
-                    if ((tile as? Tile.OfSetting)?.item?.checked == true) {
-                        Text("✓", color = if (selected) OnLightning else palette.accentText)
-                    }
+                val checked = (tile as? Tile.OfSetting)?.item?.checked == true
+                PanelRow(tile.label(), selected = index == selection, trailing = if (checked) "✓" else null) {
+                    Home.select(index)
+                    Home.activate(activity)
                 }
             }
         }
-        Footer("Settings", "A  Choose     B  Back")
+        Footer("Settings", listOf("A" to "Choose", "B" to "Back"))
+    }
+}
+
+/** A line in a glass panel. */
+@Composable
+private fun PanelRow(label: String, selected: Boolean, trailing: String? = null, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (selected) Lightning else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Text(label, Modifier.weight(1f), color = if (selected) OnLightning else palette.text)
+        if (trailing != null) Text(trailing, color = if (selected) OnLightning else palette.accentText)
     }
 }
 
@@ -204,13 +281,18 @@ private fun TilesPage(activity: HomeActivity) {
             Tile.Remote -> Home.downloadSummary ?: "Games on your server"
             else -> null
         }
-        val hints = when (tile) {
-            is Tile.OfApp -> "A  Top screen     X  Bottom screen     Y  Options     B  Back"
-            is Tile.LastPlayed -> "A  Play     Y  Options"
-            is Tile.OfGame -> "A  Play     Y  Options     B  Back"
-            is Tile.OfRemote -> "A  ${Home.gameAction(tile)}     Y  Options     B  Back"
-            is Tile.OfPlatform -> "A  Open     B  Back"
-            else -> "A  Open     Y  Options"
+        val hints = buildList {
+            when (tile) {
+                is Tile.OfApp -> {
+                    add("A" to "Top screen")
+                    add("X" to "Bottom screen")
+                }
+                is Tile.OfGame, is Tile.OfRemote, is Tile.LastPlayed -> add("A" to Home.gameAction(tile))
+                else -> add("A" to "Open")
+            }
+            if (tile !is Tile.OfPlatform) add("Y" to "Options")
+            if (tile !is Tile.OfApp) add("X" to "Search")
+            if (Home.page != Page.Consoles) add("B" to "Back")
         }
         // The preview on top already names the selected tile.
         val title = if (Home.browsingOnBottom) "" else listOfNotNull(tile?.label(), detail).joinToString("  ·  ")
@@ -219,11 +301,12 @@ private fun TilesPage(activity: HomeActivity) {
 }
 
 @Composable
-private fun Footer(title: String, hints: String) {
+private fun Footer(title: String, hints: List<Pair<String, String>>) {
     val message = Home.message
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(20.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = message ?: title,
@@ -233,7 +316,23 @@ private fun Footer(title: String, hints: String) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Text(Home.progress ?: hints, color = palette.soft, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+        Row(Modifier.glass(PillShape).padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+            val progress = Home.progress
+            if (progress != null) {
+                Text(progress, color = palette.text, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            } else {
+                hints.forEach { (button, action) ->
+                    ButtonGlyph(button)
+                    Text(
+                        text = action,
+                        modifier = Modifier.padding(end = 8.dp),
+                        color = palette.text,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -287,30 +386,24 @@ private fun TileGrid(activity: HomeActivity, modifier: Modifier) {
 
 @Composable
 private fun TileCard(tile: Tile, selected: Boolean, modifier: Modifier) {
-    val shape = RoundedCornerShape(16.dp)
     val color = tile.color()
+    val artShape = RoundedCornerShape(17.dp)
     Column(
-        modifier = Modifier
-            .clip(shape)
-            .background(if (selected) Lightning else palette.panel)
-            .then(modifier)
-            .padding(5.dp),
+        modifier = Modifier.lift(selected).glass(CardShape, selected).then(modifier).padding(5.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(112.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(TileBase)
-                .background(Brush.linearGradient(listOf(color.copy(alpha = 0.7f), color.copy(alpha = 0.2f))))
-                .border(2.dp, color, RoundedCornerShape(12.dp)),
+                .clip(artShape)
+                .background(Brush.linearGradient(listOf(color.copy(alpha = 0.75f), color.copy(alpha = 0.25f)))),
             contentAlignment = Alignment.Center,
         ) {
             when (tile) {
                 is Tile.LastPlayed -> GameImage(tile.game, Art.Screen, Art.Box, SMALL * 2, Modifier.fillMaxSize())
                 is Tile.OfConsole -> {
-                    GameImage(tile.cover, Art.Box, Art.Screen, SMALL, Modifier.fillMaxSize(), alpha = 0.25f)
+                    GameImage(tile.cover, Art.Box, Art.Screen, SMALL, Modifier.fillMaxSize(), alpha = 0.35f)
                     Symbol(tile.console.short)
                 }
                 is Tile.OfGame -> {
@@ -333,7 +426,7 @@ private fun TileCard(tile: Tile, selected: Boolean, modifier: Modifier) {
         Text(
             text = tile.label(),
             modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
-            color = if (selected) OnLightning else palette.text,
+            color = palette.text,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
@@ -401,7 +494,6 @@ private fun GamesPage(activity: HomeActivity) {
     val tile = Home.selected
     val game = tile?.game
     Box(Modifier.fillMaxSize()) {
-        if (game != null) Backdrop(game)
         Column(Modifier.fillMaxSize().pagePadding()) {
             Row(
                 modifier = Modifier.weight(1f).padding(start = 20.dp, top = 12.dp, end = 20.dp),
@@ -418,23 +510,38 @@ private fun GamesPage(activity: HomeActivity) {
             }
             val title = console?.name ?: "All games"
             Footer(
-                title = if (page is Page.RemoteGames) "RomM  ·  $title" else title,
-                hints = "A  ${tile?.let(Home::gameAction) ?: "Play"}     Y  Options     L2 R2  Letter     B  Back",
+                title = when (page) {
+                    is Page.RemoteGames -> "RomM  ·  $title"
+                    is Page.Search -> "Search: ${page.query}"
+                    else -> title
+                },
+                hints = listOf(
+                    "A" to (tile?.let(Home::gameAction) ?: "Play"),
+                    "Y" to "Options",
+                    "X" to "Search",
+                    "L2 R2" to "Letter",
+                    "B" to "Back",
+                ),
             )
         }
     }
 }
 
 @Composable
-private fun Backdrop(game: Game) {
+private fun Backdrop(game: Game, soft: Boolean) {
     Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(palette.background, consoleColor(game.consoleId)))))
     val hero = Home.image(game, Art.Hero)
     if (hero != null) {
         rememberImage(hero, LARGE)?.let {
-            Image(it, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            Image(
+                bitmap = it,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize().then(if (soft) Modifier.blur(18.dp) else Modifier),
+                contentScale = ContentScale.Crop,
+            )
         }
     } else {
-        GameImage(game, Art.Box, Art.Screen, SMALL, Modifier.fillMaxSize().blur(28.dp), alpha = 0.6f)
+        GameImage(game, Art.Box, Art.Screen, SMALL, Modifier.fillMaxSize().blur(28.dp), alpha = 0.7f)
     }
     Box(Modifier.fillMaxSize().background(palette.background.copy(alpha = palette.veil)))
 }
@@ -446,7 +553,7 @@ private fun GameList(activity: HomeActivity, console: Console?, modifier: Modifi
     val state = rememberLazyListState(initialFirstVisibleItemIndex = (selection - 3).coerceAtLeast(0))
     LaunchedEffect(selection) { state.keepVisible(selection) }
     LazyColumn(
-        modifier = modifier.clip(RoundedCornerShape(20.dp)).background(palette.background.copy(alpha = 0.75f)),
+        modifier = modifier.glass(PanelShape, solid = 0.35f),
         state = state,
         contentPadding = PaddingValues(10.dp),
     ) {
@@ -455,7 +562,7 @@ private fun GameList(activity: HomeActivity, console: Console?, modifier: Modifi
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .background(if (selected) Lightning else Color.Transparent)
                     .combinedClickable(
                         onLongClick = {
@@ -506,7 +613,7 @@ private fun ColumnScope.GameDetails(activity: HomeActivity, tile: Tile, game: Ga
                 // As large as fits, with the rounded corners on the image itself.
                 modifier = Modifier
                     .aspectRatio(image.width.toFloat() / image.height)
-                    .clip(RoundedCornerShape(8.dp)),
+                    .shadow(24.dp, RoundedCornerShape(16.dp)),
                 contentScale = ContentScale.Fit,
             )
         }
@@ -528,18 +635,14 @@ private fun ColumnScope.GameDetails(activity: HomeActivity, tile: Tile, game: Ga
     Home.source(tile)?.let { SourceLabel(it) }
 }
 
-/** Filled for RomM and outlined for manual, so you see the difference at a glance. */
+/** Yellow for RomM and glass for manual, so you see the difference at a glance. */
 @Composable
 private fun SourceLabel(source: Source) {
-    val shape = RoundedCornerShape(12.dp)
     val fromRomm = source == Source.RomM
     Text(
         text = source.label,
-        modifier = Modifier
-            .clip(shape)
-            .background(if (fromRomm) Lightning else palette.background.copy(alpha = 0.5f))
-            .border(1.dp, if (fromRomm) Lightning else palette.soft, shape)
-            .padding(horizontal = 12.dp, vertical = 4.dp),
+        modifier = (if (fromRomm) Modifier.clip(PillShape).background(Lightning) else Modifier.glass(PillShape))
+            .padding(horizontal = 14.dp, vertical = 5.dp),
         color = if (fromRomm) OnLightning else palette.text,
         style = MaterialTheme.typography.labelMedium,
         fontWeight = FontWeight.Bold,
@@ -559,9 +662,7 @@ private suspend fun LazyListState.keepVisible(index: Int) {
 fun PreviewScreen(activity: HomeActivity) {
     val tile = Home.selected
     val game = tile?.game
-    val shown = game ?: (tile as? Tile.OfConsole)?.cover
-    Box(Modifier.fillMaxSize().background(palette.background)) {
-        if (shown != null) Backdrop(shown)
+    GlassScene(backdrop = { Scenery(soft = false) }) {
         Column(
             modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -589,13 +690,9 @@ fun PreviewScreen(activity: HomeActivity) {
 /** The bottom screen while browsing on top. */
 @Composable
 fun CompanionScreen(activity: HomeActivity) {
-    Box(Modifier.fillMaxSize().background(palette.background)) {
+    GlassScene(backdrop = { Scenery(soft = true) }) {
         val tile = Home.selected
         val game = tile?.game
-        val shown = game ?: (tile as? Tile.OfConsole)?.cover
-        if (shown != null) {
-            GameImage(shown, Art.Screen, Art.Box, SMALL, Modifier.fillMaxSize().blur(24.dp), alpha = 0.4f)
-        }
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(20.dp)) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 when {
@@ -625,37 +722,83 @@ fun CompanionScreen(activity: HomeActivity) {
 /** Your favorite apps, which open on this screen. */
 @Composable
 private fun Dock(activity: HomeActivity) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
-    ) {
-        val shape = RoundedCornerShape(14.dp)
-        Box(
-            modifier = Modifier
-                .size(56.dp)
-                .clip(shape)
-                .background(if (Home.drawerOpen) Lightning else palette.panel)
-                .clickable {
-                    Home.refreshApps()
-                    Home.drawerOpen = !Home.drawerOpen
-                },
-            contentAlignment = Alignment.Center,
+    Box(Modifier.fillMaxWidth().padding(top = 10.dp), contentAlignment = Alignment.Center) {
+        Row(
+            modifier = Modifier.glass(PanelShape).padding(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Apps", color = if (Home.drawerOpen) OnLightning else palette.text, style = MaterialTheme.typography.labelMedium)
+            DockButton("Apps", lit = Home.drawerOpen) {
+                Home.refreshApps()
+                Home.drawerOpen = !Home.drawerOpen
+            }
+            if (Home.browsingOnBottom) DockButton("Search", lit = false) { Home.startSearch() }
+            Home.dock.take(6).forEach { app ->
+                Image(
+                    bitmap = app.icon,
+                    contentDescription = app.label,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .combinedClickable(
+                            onLongClick = { Home.toggleDock(app) },
+                            onClick = { Home.openOnBottom(activity, app) },
+                        ),
+                )
+            }
         }
-        Home.dock.take(6).forEach { app ->
-            Image(
-                bitmap = app.icon,
-                contentDescription = app.label,
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(shape)
-                    .combinedClickable(
-                        onLongClick = { Home.toggleDock(app) },
-                        onClick = { Home.openOnBottom(activity, app) },
-                    ),
-            )
-        }
+    }
+}
+
+@Composable
+private fun DockButton(label: String, lit: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(if (lit) Lightning else palette.text.copy(alpha = 0.12f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = if (lit) OnLightning else palette.text, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+    }
+}
+
+/** Asks what to look for. */
+@Composable
+private fun SearchPrompt() {
+    var query by remember { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        delay(FOCUS_DELAY_MS)
+        focus.requestFocus()
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.5f))
+            .clickable { Home.back() }
+            .safeDrawingPadding()
+            .imePadding()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            modifier = Modifier
+                .widthIn(max = 480.dp)
+                .fillMaxWidth()
+                .glass(PanelShape, solid = 0.7f)
+                .padding(16.dp)
+                .focusRequester(focus),
+            label = { Text("Search your games and RomM") },
+            singleLine = true,
+            shape = CardShape,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { Home.search(query) }),
+        )
     }
 }
 
@@ -669,6 +812,8 @@ private fun AppDrawer(activity: HomeActivity, modifier: Modifier) {
             style = MaterialTheme.typography.bodyMedium,
         )
         LazyVerticalGrid(
+            modifier = Modifier.glass(PanelShape),
+            contentPadding = PaddingValues(12.dp),
             columns = GridCells.Fixed(5),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -715,8 +860,7 @@ private fun MenuPanel(activity: HomeActivity, menu: Menu) {
         Column(
             Modifier
                 .widthIn(max = 420.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(palette.panel)
+                .glass(PanelShape, solid = 0.72f)
                 .padding(12.dp),
         ) {
             Text(
@@ -728,21 +872,8 @@ private fun MenuPanel(activity: HomeActivity, menu: Menu) {
             )
             LazyColumn(state = state) {
                 itemsIndexed(menu.items) { index, item ->
-                    val isSelected = index == Home.menuSelection
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (isSelected) Lightning else Color.Transparent)
-                            .clickable { Home.chooseMenuItem(activity, index) }
-                            .padding(12.dp),
-                    ) {
-                        Text(
-                            text = item.label,
-                            modifier = Modifier.weight(1f),
-                            color = if (isSelected) OnLightning else palette.text,
-                        )
-                        if (item.checked) Text("✓", color = if (isSelected) OnLightning else palette.accentText)
+                    PanelRow(item.label, selected = index == Home.menuSelection, trailing = if (item.checked) "✓" else null) {
+                        Home.chooseMenuItem(activity, index)
                     }
                 }
             }

@@ -7,6 +7,7 @@ import android.graphics.Color.TRANSPARENT
 import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.DocumentsContract
 import android.view.Display
 import android.view.InputDevice
@@ -25,13 +26,36 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Home on the main screen. */
 class MainActivity : HomeActivity("Main") {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val here = display?.displayId ?: TOP_DISPLAY
-        if (here != TOP_DISPLAY) switchToSecondaryHome(here)
+        if (here != TOP_DISPLAY) switchToSecondaryHome(here) else if (savedInstanceState == null) restoreBottomScreen()
+    }
+
+    /** An update closes both screens, and Android then opens another launcher on the bottom one. */
+    private fun restoreBottomScreen() {
+        if (!Home.hadBottomScreen) return
+        lifecycleScope.launch {
+            // Android may still be opening that other launcher.
+            delay(RESTORE_DELAY_MS)
+            val bottom = bottomDisplayId() ?: return@launch
+            if (Home.bottomScreens > 0) return@launch
+            ProbeLog.add("Taking the bottom screen back")
+            openSecondaryHome(bottom)
+        }
+    }
+
+    private fun openSecondaryHome(displayId: Int) {
+        val home = Intent(this, SecondaryHomeActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(EXTRA_NOT_HOME_BUTTON, true)
+        startActivity(home, ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle())
     }
 
     /**
@@ -39,10 +63,7 @@ class MainActivity : HomeActivity("Main") {
      * remember the home of each screen would keep returning to the wrong one.
      */
     private fun switchToSecondaryHome(displayId: Int) {
-        val home = Intent(this, SecondaryHomeActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            .putExtra(EXTRA_NOT_HOME_BUTTON, true)
-        startActivity(home, ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle())
+        openSecondaryHome(displayId)
         finish()
     }
 
@@ -98,13 +119,18 @@ class SecondaryHomeActivity : HomeActivity("Secondary") {
     override fun onStart() {
         super.onStart()
         Home.bottomScreens++
+        Home.hadBottomScreen = true
     }
 
     override fun onStop() {
         Home.bottomScreens--
+        // Not when the device only goes to sleep.
+        if (getSystemService(PowerManager::class.java).isInteractive) Home.hadBottomScreen = false
         super.onStop()
     }
 }
+
+private const val RESTORE_DELAY_MS = 1500L
 
 const val TOP_DISPLAY = Display.DEFAULT_DISPLAY
 
@@ -144,7 +170,7 @@ abstract class HomeActivity(private val role: String) : ComponentActivity() {
             // We track the selection ourselves. With nothing to focus, Android also
             // stops swallowing the first D-pad press after a touch.
             // Read outside the effect, as Compose doesn't run it again for reads inside.
-            val needsFocus = Home.debug || Home.account != null
+            val needsFocus = Home.debug || Home.typing
             SideEffect {
                 (window.decorView as ViewGroup).descendantFocusability =
                     if (needsFocus) ViewGroup.FOCUS_AFTER_DESCENDANTS else ViewGroup.FOCUS_BLOCK_DESCENDANTS
@@ -207,7 +233,7 @@ abstract class HomeActivity(private val role: String) : ComponentActivity() {
             recordInput(key)
             log("$key from ${event.device?.name ?: "unknown device"}")
         }
-        if (!Home.debug && Home.account == null && Home.onKey(this, event)) return true
+        if (!Home.debug && !Home.typing && Home.onKey(this, event)) return true
         return super.dispatchKeyEvent(event)
     }
 
