@@ -51,4 +51,12 @@ class SavesTest {
         assertNull(splitSaveName("Game.gba"))
         assertEquals(SaveKind.State, SaveKey(1, "x", ".state.auto").kind)
     }
+
+    @Test
+    fun `two emulators never share a state on RomM`() {
+        val name = remoteStateName("Game (USA).state1", SaveKey(1, "retroarch-mgba", ".state1"))
+        assertEquals("Game (USA) [retroarch-mgba].state1", name)
+        assertEquals(".state1", splitSaveName(name)?.second)
+        assertEquals("Game [retroarch-mgba].state.auto", remoteStateName("Game.state.auto", SaveKey(1, "retroarch-mgba", ".state.auto")))
+    }
 }

@@ -226,7 +226,8 @@ class Romm(private val server: String, private val token: String) : ArtSource, I
         val isSave = key.kind == SaveKind.Save
         val query = "rom_id=${key.rom}&emulator=${Uri.encode(key.emulator)}" + if (isSave) "&slot=$SAVE_SLOT" else ""
         val path = if (isSave) "saves" else "states"
-        val answer = httpUpload("$server/api/$path?$query", token, if (isSave) "saveFile" else "stateFile", fileName, bytes)
+        val name = if (isSave) fileName else remoteStateName(fileName, key)
+        val answer = httpUpload("$server/api/$path?$query", token, if (isSave) "saveFile" else "stateFile", name, bytes)
         return parse { save(JSONObject(answer)) { key.suffix } } ?: throw IOException("RomM lost the save")
     }
 
@@ -355,6 +356,9 @@ class Romm(private val server: String, private val token: String) : ArtSource, I
         }
     }
 }
+
+/** RomM keeps one state per file name, whichever emulator it is from, so the name has to tell them apart. */
+fun remoteStateName(fileName: String, key: SaveKey): String = fileName.dropLast(key.suffix.length) + " [${key.emulator}]" + key.suffix
 
 /** Accepts what people type, such as "romm.local:8080/". */
 fun serverUrl(address: String): String {

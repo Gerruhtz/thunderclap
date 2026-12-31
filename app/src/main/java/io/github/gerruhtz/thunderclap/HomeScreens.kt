@@ -701,6 +701,7 @@ private fun ColumnScope.GameDetails(activity: HomeActivity, tile: Tile, game: Ga
         text = Home.details(tile),
         color = palette.soft,
         style = MaterialTheme.typography.bodyMedium,
+        textAlign = TextAlign.Center,
     )
     val info = gameInfo(game)
     if (info != null && info.facts.isNotEmpty()) {
