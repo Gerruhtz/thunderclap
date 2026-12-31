@@ -72,8 +72,10 @@ class Artwork(context: Context) {
         bitmap.recycle()
     }
 
-    private fun file(game: Game, art: Art): File {
-        val hash = MessageDigest.getInstance("SHA-1").digest(game.uri.toByteArray())
-        return File(directory, hash.joinToString("") { "%02x".format(it) } + "-${art.name.lowercase()}.png")
-    }
+    private fun file(game: Game, art: Art): File =
+        File(directory, sha1(game.uri) + "-${art.name.lowercase()}.png")
 }
+
+/** A file name for something that isn't one. */
+fun sha1(text: String): String =
+    MessageDigest.getInstance("SHA-1").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }

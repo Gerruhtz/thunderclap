@@ -22,8 +22,32 @@ class LibraryStore(private val context: Context) {
         .filter { it.isReadPermission && DocumentsContract.isTreeUri(it.uri) }
         .map { it.uri }
 
-    fun addRoot(uri: Uri) =
-        context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    fun addRoot(uri: Uri) {
+        val read = Intent.FLAG_GRANT_READ_URI_PERMISSION
+        try {
+            context.contentResolver.takePersistableUriPermission(uri, read or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        } catch (e: SecurityException) {
+            ProbeLog.add("ROM folder is read-only: ${e.message}")
+            context.contentResolver.takePersistableUriPermission(uri, read)
+        }
+    }
+
+    private fun writableUris(): List<Uri> = context.contentResolver.persistedUriPermissions
+        .filter { it.isReadPermission && it.isWritePermission && DocumentsContract.isTreeUri(it.uri) }
+        .map { it.uri }
+
+    /** Early versions only asked to read ROM folders, so there may be none. */
+    fun canSave(): Boolean = writableUris().isNotEmpty()
+
+    fun writableRoots(): List<Node> = writableUris().map(::rootNode)
+
+    /** What is in [folder] now. It must come from a ROM folder. */
+    fun children(folder: Uri): List<Node> = list(folder, DocumentsContract.getDocumentId(folder))
+
+    /** The server's version of the file we have a part of. */
+    fun partVersion(uri: String): String? = choices.getString("part:$uri", null)
+
+    fun setPartVersion(uri: String, version: String?) = choices.edit().putString("part:$uri", version).apply()
 
     fun load(): List<Game> {
         if (!file.exists()) return emptyList()
@@ -121,7 +145,8 @@ class LibraryStore(private val context: Context) {
 
     private fun rootNode(tree: Uri): Node {
         val id = DocumentsContract.getTreeDocumentId(tree)
-        return Node(id.substringAfterLast('/').substringAfterLast(':'), tree.toString(), true) { list(tree, id) }
+        val uri = DocumentsContract.buildDocumentUriUsingTree(tree, id).toString()
+        return Node(id.substringAfterLast('/').substringAfterLast(':'), uri, true) { list(tree, id) }
     }
 
     private fun list(tree: Uri, folderId: String): List<Node> {

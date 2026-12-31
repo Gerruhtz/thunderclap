@@ -1,5 +1,6 @@
 package io.github.gerruhtz.thunderclap
 
+import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
@@ -14,6 +15,23 @@ fun httpGet(url: String, token: String? = null): InputStream? = try {
     if (e.status == HttpURLConnection.HTTP_NOT_FOUND) null else throw e
 }
 
+/** The rest of a file, from [start]. That is the beginning if the server has another version now. */
+class Resumed(val stream: InputStream, val start: Long, val total: Long?, val version: String?) : Closeable by stream
+
+/** Opens [url] from byte [have] on, if the server still has the [version] we have a part of. */
+fun httpResume(url: String, token: String, have: Long, version: String?): Resumed {
+    val connection = connect(url, token) {
+        setRequestProperty("Accept-Encoding", "identity")
+        if (have > 0 && version != null) {
+            setRequestProperty("Range", "bytes=$have-")
+            setRequestProperty("If-Range", version)
+        }
+    }
+    val start = if (connection.responseCode == HttpURLConnection.HTTP_PARTIAL) have else 0
+    val total = connection.contentLengthLong.takeIf { it >= 0 }?.let { start + it }
+    return Resumed(connection.inputStream, start, total, connection.getHeaderField("ETag"))
+}
+
 fun httpPost(url: String, json: String): String = request(url, null) {
     requestMethod = "POST"
     doOutput = true
@@ -22,6 +40,9 @@ fun httpPost(url: String, json: String): String = request(url, null) {
 }.use { it.readBytes().decodeToString() }
 
 private fun request(url: String, token: String?, prepare: HttpURLConnection.() -> Unit): InputStream =
+    connect(url, token, prepare).inputStream
+
+private fun connect(url: String, token: String?, prepare: HttpURLConnection.() -> Unit): HttpURLConnection =
     (URL(url).openConnection() as HttpURLConnection).run {
         connectTimeout = 10_000
         readTimeout = 30_000
@@ -31,5 +52,5 @@ private fun request(url: String, token: String?, prepare: HttpURLConnection.() -
         if (responseCode !in 200..299) {
             throw HttpException(responseCode, errorStream?.use { it.readBytes().decodeToString() }.orEmpty())
         }
-        inputStream
+        this
     }

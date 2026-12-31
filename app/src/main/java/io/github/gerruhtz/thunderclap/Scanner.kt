@@ -19,7 +19,12 @@ data class Game(
     val title: String,
     val consoleId: String,
     val related: List<String> = emptyList(),
-)
+) {
+    /** Whether it is on the RomM server rather than on this device. */
+    val isRemote: Boolean get() = uri.startsWith(REMOTE)
+}
+
+const val REMOTE = "romm:"
 
 private const val MAX_DEPTH = 4
 private val sheets = setOf("cue", "gdi", "m3u")
@@ -29,8 +34,10 @@ private val skippedFolders = setOf("savedata", "ppsspp_state", "cheats", "textur
 fun scan(roots: List<Node>): List<Game> =
     roots.flatMap { scanFolder(it, consoleForFolder(it.name), 0) }
         .distinctBy { it.uri }
-        .let(::tellApart)
-        .sortedBy { it.title.lowercase() }
+        .let(::inOrder)
+
+/** By title, with games of the same name told apart. */
+fun inOrder(games: List<Game>): List<Game> = tellApart(games).sortedBy { it.title.lowercase() }
 
 /** Adds the region and version to games that would otherwise look the same. */
 private fun tellApart(games: List<Game>): List<Game> {

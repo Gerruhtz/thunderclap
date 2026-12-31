@@ -5,7 +5,9 @@ import android.app.ActivityOptions
 import android.content.Intent
 import android.graphics.Color.TRANSPARENT
 import android.hardware.display.DisplayManager
+import android.net.Uri
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.view.Display
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -122,7 +124,10 @@ abstract class HomeActivity(private val role: String) : ComponentActivity() {
         if (uri != null) Home.addRoot(uri)
     }
 
-    fun pickFolder() = folderPicker.launch(null)
+    /** Opens at [current], if given. */
+    fun pickFolder(current: Uri? = null) = folderPicker.launch(
+        current?.let { DocumentsContract.buildDocumentUriUsingTree(it, DocumentsContract.getTreeDocumentId(it)) },
+    )
 
     fun bottomDisplayId(): Int? = getSystemService(DisplayManager::class.java).displays
         .firstOrNull { it.displayId != TOP_DISPLAY }?.displayId

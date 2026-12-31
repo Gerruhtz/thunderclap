@@ -48,6 +48,16 @@ fun titleTags(name: String): Set<String> =
         .filter { it.isNotEmpty() }
         .toSet()
 
+/** The first title with the next letter, or going back, the start of this letter or the one before. */
+fun letterJump(titles: List<String>, from: Int, forward: Boolean): Int {
+    fun letter(index: Int) = titles[index].firstOrNull()?.uppercaseChar()?.takeIf { it.isLetter() } ?: '#'
+    if (from !in titles.indices) return 0
+    if (forward) return (from + 1..titles.lastIndex).find { letter(it) != letter(from) } ?: titles.lastIndex
+    var start = (from - 1).coerceAtLeast(0)
+    while (start > 0 && letter(start - 1) == letter(start)) start--
+    return start
+}
+
 /** Finds things by game title. There can be thousands of them, so they are sorted out only once. */
 class TitleIndex<T : Any>(items: List<T>, private val name: (T) -> String) {
     private val byKey = items.groupBy { titleKey(name(it)) }

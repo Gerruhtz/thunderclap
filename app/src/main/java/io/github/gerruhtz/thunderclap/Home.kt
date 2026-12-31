@@ -5,7 +5,9 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.SystemClock
+import android.text.format.Formatter
 import android.view.KeyEvent
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -22,6 +24,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -38,7 +42,15 @@ sealed interface Page {
     /** One console, or every game when [console] is null. */
     data class Games(val console: Console?) : Page
     data object Apps : Page
+
+    /** The consoles on the user's RomM server. */
+    data object Remote : Page
+
+    data class RemoteGames(val platform: Platform) : Page
 }
+
+/** Pages with one game after another, which the top screen shows as a list. */
+val Page.isList: Boolean get() = this is Page.Games || this is Page.RemoteGames
 
 sealed interface Tile {
     val key: String
@@ -57,6 +69,18 @@ sealed interface Tile {
 
     data class OfGame(val game: Game) : Tile {
         override val key get() = game.uri
+    }
+
+    data object Remote : Tile {
+        override val key get() = "romm"
+    }
+
+    data class OfPlatform(val platform: Platform) : Tile {
+        override val key get() = "platform:${platform.id}"
+    }
+
+    data class OfRemote(val remote: RemoteGame) : Tile {
+        override val key get() = remote.game.uri
     }
 
     data class OfApp(val app: AppEntry) : Tile {
@@ -84,6 +108,7 @@ val Tile.game: Game?
     get() = when (this) {
         is Tile.LastPlayed -> game
         is Tile.OfGame -> game
+        is Tile.OfRemote -> remote.game
         else -> null
     }
 
@@ -111,7 +136,11 @@ object Home {
     private lateinit var artwork: Artwork
     private lateinit var jingles: Jingles
     private var sources = emptyList<ArtSource>()
-    private var romm: Romm? = null
+    private lateinit var remote: RemoteLibrary
+
+    /** The download that waits for a folder we can save in. */
+    private var waitingForFolder: RemoteGame? = null
+    private val scanning = Mutex()
 
     private var games by mutableStateOf(emptyList<Game>())
     private var hasRoots by mutableStateOf(false)
@@ -178,6 +207,7 @@ object Home {
         artwork = Artwork(context)
         jingles = Jingles(context)
         jinglesOn = store.jinglesOn()
+        remote = RemoteLibrary(scope, context, Downloader(context, store), ::addDownloaded)
         loadSources()
         scope.launch { followJingles() }
         hasRoots = store.roots().isNotEmpty()
@@ -196,8 +226,8 @@ object Home {
         scope.launch { apps = withContext(Dispatchers.IO) { loadApps(context) } }
     }
 
-    val tiles: List<Tile>
-        get() = when (val page = page) {
+    val tiles: List<Tile> by derivedStateOf {
+        when (val page = page) {
             Page.Consoles -> buildList {
                 games.find { it.uri == lastPlayed }?.let { add(Tile.LastPlayed(it)) }
                 if (games.isNotEmpty()) add(Tile.AllGames(games.size))
@@ -206,13 +236,21 @@ object Home {
                     val owned = byConsole[console.id] ?: continue
                     add(Tile.OfConsole(console, owned.size, owned.first()))
                 }
+                if (remote.romm != null) add(Tile.Remote)
                 add(Tile.AllApps)
                 add(Tile.Settings)
                 if (!hasRoots) add(Tile.AddFolder)
             }
             is Page.Games -> games.filter { page.console == null || it.consoleId == page.console.id }.map { Tile.OfGame(it) }
             Page.Apps -> apps.map { Tile.OfApp(it) }
+            Page.Remote -> remote.platforms.map { Tile.OfPlatform(it) }
+            is Page.RemoteGames -> remote.games(page.platform).map { Tile.OfRemote(it) }
         }
+    }
+
+    /** Why the page is empty, if it is about RomM. */
+    val emptyReason: String?
+        get() = if (tiles.isEmpty() && (page == Page.Remote || page is Page.RemoteGames)) remote.status else null
 
     val selection: Int get() = (selections[page] ?: 0).coerceIn(0, (tiles.size - 1).coerceAtLeast(0))
 
@@ -225,6 +263,55 @@ object Home {
         choicesMade // Read so that Compose updates the name after a choice.
         return store.emulatorFor(game)?.name ?: "No emulator installed"
     }
+
+    /** What to say about a game below its title. */
+    fun details(tile: Tile): String {
+        val game = tile.game ?: return ""
+        val console = consoleById(game.consoleId)?.name
+        if (tile !is Tile.OfRemote) return "$console  ·  ${emulatorName(game)}"
+        val state = when (val state = remote.state(tile.remote)) {
+            DownloadState.Waiting -> "Waiting to download"
+            is DownloadState.Running -> "Downloading ${state.percent}%"
+            is DownloadState.Failed -> state.reason
+            null -> if (localCopy(tile.remote) != null) "On this device" else "On RomM"
+        }
+        return "$console  ·  ${sizeOf(tile.remote)}  ·  $state"
+    }
+
+    /** A mark for games on RomM: whether we have it, or how far the download is. */
+    fun mark(tile: Tile): String? {
+        if (tile !is Tile.OfRemote) return null
+        return when (val state = remote.state(tile.remote)) {
+            DownloadState.Waiting -> "…"
+            is DownloadState.Running -> "${state.percent}%"
+            is DownloadState.Failed -> "!"
+            null -> if (localCopy(tile.remote) != null) "✓" else null
+        }
+    }
+
+    /** What the A button does with a game. */
+    fun gameAction(tile: Tile): String = when {
+        tile !is Tile.OfRemote || localCopy(tile.remote) != null -> "Play"
+        isDownloading(tile.remote) -> "Options"
+        else -> "Download"
+    }
+
+    val downloadSummary: String? get() = if (::remote.isInitialized) remote.summary else null
+
+    suspend fun remoteCover(game: Game, large: Boolean): File? = remote.cover(game, large)
+
+    private val localNames by derivedStateOf { games.associateBy { it.consoleId to it.fileName.nameKey() } }
+
+    private fun String.nameKey() = substringBeforeLast('.').lowercase()
+
+    /** Our own copy, which may be unpacked and so have another extension. */
+    private fun localCopy(remote: RemoteGame): Game? =
+        localNames[remote.game.consoleId to remote.game.fileName.nameKey()]
+
+    private fun isDownloading(game: RemoteGame): Boolean =
+        remote.state(game).let { it is DownloadState.Waiting || it is DownloadState.Running }
+
+    private fun sizeOf(remote: RemoteGame): String = Formatter.formatShortFileSize(context, remote.size)
 
     fun image(game: Game, art: Art): File? {
         imagesFound // Read so that Compose shows an image once it is there.
@@ -245,6 +332,8 @@ object Home {
             KeyEvent.KEYCODE_DPAD_DOWN -> { { move(0, 1) } }
             KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { { activate(activity) } }
             KeyEvent.KEYCODE_BUTTON_B -> { { back() } }
+            KeyEvent.KEYCODE_BUTTON_L1 -> { { jumpLetter(forward = false) } }
+            KeyEvent.KEYCODE_BUTTON_R1 -> { { jumpLetter(forward = true) } }
             KeyEvent.KEYCODE_BUTTON_X -> { { openAppOnBottom(activity) } }
             KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_BUTTON_START -> { { openMenu() } }
             else -> return false
@@ -257,6 +346,11 @@ object Home {
         return true
     }
 
+    private fun jumpLetter(forward: Boolean) {
+        if (menu != null || !page.isList || tiles.isEmpty()) return
+        select(letterJump(tiles.map { it.game?.title.orEmpty() }, selection, forward))
+    }
+
     private fun move(dx: Int, dy: Int) {
         menu?.let {
             menuSelection = (menuSelection + dy).coerceIn(0, it.items.lastIndex)
@@ -264,7 +358,7 @@ object Home {
         }
         val tiles = tiles
         if (tiles.isEmpty()) return
-        val target = if (page is Page.Games && !browsingOnBottom) {
+        val target = if (page.isList && !browsingOnBottom) {
             (selection + dy + dx * LIST_JUMP).coerceIn(0, tiles.lastIndex)
         } else {
             GridLayout(tiles.map { it.span }, columns).move(selection, dx, dy)
@@ -283,6 +377,22 @@ object Home {
             is Tile.AllGames -> page = Page.Games(null)
             is Tile.OfConsole -> page = Page.Games(tile.console)
             is Tile.OfGame -> play(activity, tile.game)
+            is Tile.OfRemote -> {
+                val local = localCopy(tile.remote)
+                when {
+                    local != null -> play(activity, local)
+                    isDownloading(tile.remote) -> openMenu()
+                    else -> download(tile.remote)
+                }
+            }
+            Tile.Remote -> {
+                remote.load(null)
+                page = Page.Remote
+            }
+            is Tile.OfPlatform -> {
+                remote.load(tile.platform)
+                page = Page.RemoteGames(tile.platform)
+            }
             is Tile.OfApp -> activity.launchOn(tile.app, TOP_DISPLAY)
             Tile.AllApps -> {
                 refreshApps()
@@ -311,7 +421,57 @@ object Home {
             }
             drawerOpen -> drawerOpen = false
             menu != null -> menu = null
+            page is Page.RemoteGames -> page = Page.Remote
             else -> page = Page.Consoles
+        }
+    }
+
+    private fun download(game: RemoteGame) {
+        val console = consoleById(game.game.consoleId) ?: return
+        val extension = game.game.fileName.substringAfterLast('.', "").lowercase()
+        when {
+            !game.singleFile -> message = "Games made of several files can't be downloaded yet"
+            extension !in console.extensions -> message = "Thunderclap doesn't know .$extension games for ${console.name}"
+            !store.canSave() -> {
+                menuSelection = 0
+                menu = Menu(
+                    "Choose your ROM folder again, so Thunderclap may save games in it",
+                    listOf(
+                        MenuItem("Choose folder") {
+                            waitingForFolder = game
+                            it.pickFolder(store.roots().firstOrNull())
+                        },
+                        MenuItem("Cancel") {},
+                    ),
+                )
+            }
+            else -> remote.download(game)
+        }
+    }
+
+    private fun remoteMenu(game: RemoteGame): Menu {
+        val local = localCopy(game)
+        return Menu(
+            game.game.title,
+            listOf(
+                when {
+                    isDownloading(game) -> MenuItem("Cancel download") { remote.cancel(game) }
+                    local != null -> MenuItem("Play") { play(it, local) }
+                    else -> MenuItem("Download (${sizeOf(game)})") { download(game) }
+                },
+            ),
+        )
+    }
+
+    /** Shows a new game right away, and gets its artwork. */
+    private suspend fun addDownloaded(downloaded: RemoteGame) {
+        scan()
+        val game = localCopy(downloaded) ?: return
+        val from = sources.map { (it as? Romm)?.artFor(downloaded) ?: it }
+        scope.launch {
+            val failed = withContext(Dispatchers.IO) { artwork.fetch(game, from, replace = false) }
+            for ((source, error) in failed) ProbeLog.add("${source.name} failed: ${error.message}")
+            imagesFound++
         }
     }
 
@@ -370,6 +530,7 @@ object Home {
         val game = tile?.game
         menu = when {
             menu != null -> null
+            tile is Tile.OfRemote -> remoteMenu(tile.remote)
             game != null -> gameMenu(game)
             tile is Tile.OfApp -> Menu(
                 tile.app.label,
@@ -442,6 +603,13 @@ object Home {
         store.addRoot(uri)
         hasRoots = true
         rescan()
+        waitingForFolder?.let { if (store.canSave()) remote.download(it) else message = "Can't save games in that folder" }
+        waitingForFolder = null
+    }
+
+    /** One at a time, as a finished download also scans. */
+    private suspend fun scan() = scanning.withLock {
+        games = withContext(Dispatchers.IO) { store.rescan() }
     }
 
     private fun rescan(quiet: Boolean = false) {
@@ -449,7 +617,7 @@ object Home {
         progress = "Scanning for games…"
         scope.launch {
             try {
-                games = withContext(Dispatchers.IO) { store.rescan() }
+                scan()
                 if (!quiet) message = "Found ${games.size} games"
                 ProbeLog.add("Found ${games.size} games: ${games.groupingBy { it.consoleId }.eachCount()}")
             } catch (e: SecurityException) {
@@ -509,9 +677,10 @@ object Home {
 
     /** Uses the accounts the user has connected, best source first. */
     private fun loadSources() {
-        romm = store.login(Account.RomM)?.let { (server, token) -> Romm(server, token) }
+        val romm = store.login(Account.RomM)?.let { (server, token) -> Romm(server, token) }
         val steamGridDb = store.login(Account.SteamGridDB)?.let { (key, _) -> SteamGridDb(key) }
         sources = listOfNotNull(romm, steamGridDb, Libretro())
+        remote.connect(romm)
     }
 
     fun connectRomm(address: String) {
@@ -528,7 +697,7 @@ object Home {
                     token = withContext(Dispatchers.IO) { Romm.token(started) }
                 }
                 finishConnecting(Account.RomM, started.server to token)
-                getArtwork(retry = true, from = listOfNotNull(romm))
+                getArtwork(retry = true, from = listOfNotNull(remote.romm))
             } catch (e: IOException) {
                 ProbeLog.add("RomM pairing failed: ${e.message}")
                 pairing = null

@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -47,6 +48,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import java.io.File
 
 private val Slate = Color(0xFF7C86C9)
 
@@ -55,11 +58,13 @@ private val TileBase = Color(0xFF14172B)
 
 private const val LARGE = 1000
 private const val SMALL = 300
+private const val COVER_DELAY_MS = 120L
 
 private fun consoleColor(id: String): Color = consoleById(id)?.let { Color(it.color) } ?: Slate
 
 private fun Tile.color(): Color = when (this) {
     is Tile.OfConsole -> Color(console.color)
+    is Tile.OfPlatform -> Color(platform.console.color)
     else -> game?.let { consoleColor(it.consoleId) } ?: Slate
 }
 
@@ -69,6 +74,9 @@ private fun Tile.label(): String = when (this) {
     is Tile.OfConsole -> console.name
     is Tile.OfGame -> game.title
     is Tile.OfApp -> app.label
+    Tile.Remote -> "RomM"
+    is Tile.OfPlatform -> platform.console.name
+    is Tile.OfRemote -> remote.game.title
     Tile.AllApps -> "Apps"
     Tile.Settings -> "Settings"
     Tile.AddFolder -> "Add ROM folder"
@@ -82,7 +90,10 @@ fun BrowseScreen(activity: HomeActivity) {
     Box(Modifier.fillMaxSize().background(palette.background)) {
         // Each page gets its own scroll position.
         key(Home.page) {
-            if (Home.page is Page.Games && !Home.browsingOnBottom) GamesPage(activity) else TilesPage(activity)
+            if (Home.page.isList && !Home.browsingOnBottom) GamesPage(activity) else TilesPage(activity)
+        }
+        Home.emptyReason?.let {
+            Text(it, Modifier.align(Alignment.Center), color = palette.soft, style = MaterialTheme.typography.titleMedium)
         }
         Home.menu?.let { MenuPanel(activity, it) }
     }
@@ -102,12 +113,16 @@ private fun TilesPage(activity: HomeActivity) {
             is Tile.LastPlayed -> "Last played"
             is Tile.AllGames -> games(tile.count)
             is Tile.OfConsole -> games(tile.count)
+            is Tile.OfPlatform -> games(tile.platform.count)
+            Tile.Remote -> Home.downloadSummary?.let { "Downloading $it" } ?: "Games on your server"
             else -> null
         }
         val hints = when (tile) {
             is Tile.OfApp -> "A  Top screen     X  Bottom screen     Y  Options     B  Back"
             is Tile.LastPlayed -> "A  Play     Y  Options"
             is Tile.OfGame -> "A  Play     Y  Options     B  Back"
+            is Tile.OfRemote -> "A  ${Home.gameAction(tile)}     Y  Options     B  Back"
+            is Tile.OfPlatform -> "A  Open     B  Back"
             else -> "A  Open     Y  Options"
         }
         // The preview on top already names the selected tile.
@@ -173,7 +188,7 @@ private fun TileGrid(activity: HomeActivity, modifier: Modifier) {
                     },
                     onClick = {
                         // A first tap on a game only shows it, a second one plays it.
-                        val opens = tile !is Tile.OfGame || index == selection
+                        val opens = (tile !is Tile.OfGame && tile !is Tile.OfRemote) || index == selection
                         Home.select(index)
                         if (opens) Home.activate(activity)
                     },
@@ -212,6 +227,12 @@ private fun TileCard(tile: Tile, selected: Boolean, modifier: Modifier) {
                     Symbol(tile.console.short)
                 }
                 is Tile.OfGame -> GameImage(tile.game, Art.Box, Art.Screen, SMALL, Modifier.fillMaxSize())
+                is Tile.OfRemote -> {
+                    GameImage(tile.remote.game, Art.Box, Art.Screen, SMALL, Modifier.fillMaxSize())
+                    Home.mark(tile)?.let { Mark(it, Modifier.align(Alignment.TopEnd)) }
+                }
+                is Tile.OfPlatform -> Symbol(tile.platform.console.short)
+                Tile.Remote -> Symbol("RomM")
                 is Tile.OfApp -> Image(tile.app.icon, contentDescription = null, modifier = Modifier.size(56.dp))
                 is Tile.AllGames -> Symbol("All")
                 Tile.AddFolder -> Symbol("+")
@@ -232,6 +253,17 @@ private fun TileCard(tile: Tile, selected: Boolean, modifier: Modifier) {
 }
 
 @Composable
+private fun Mark(text: String, modifier: Modifier) {
+    Text(
+        text = text,
+        modifier = modifier.padding(6.dp).clip(RoundedCornerShape(8.dp)).background(Lightning).padding(horizontal = 6.dp),
+        color = OnLightning,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Bold,
+    )
+}
+
+@Composable
 private fun Symbol(text: String) {
     Text(
         text = text,
@@ -240,6 +272,20 @@ private fun Symbol(text: String) {
         fontWeight = FontWeight.Bold,
         maxLines = 1,
     )
+}
+
+/** Games on RomM only have a cover, which we get when it is needed. */
+@Composable
+private fun imageFile(game: Game, art: Art, fallback: Art, size: Int): File? {
+    if (!game.isRemote) return Home.image(game, art) ?: Home.image(game, fallback)
+    val large = size > SMALL
+    return key(game.uri, large) {
+        produceState<File?>(null) {
+            // Not for games that only scroll by.
+            delay(COVER_DELAY_MS)
+            value = Home.remoteCover(game, large)
+        }.value
+    }
 }
 
 /** Shows [art], or [fallback] when the game has no such image. */
@@ -253,15 +299,17 @@ private fun GameImage(
     scale: ContentScale = ContentScale.Crop,
     alpha: Float = 1f,
 ) {
-    val image = rememberImage(Home.image(game, art) ?: Home.image(game, fallback), size) ?: return
+    val image = rememberImage(imageFile(game, art, fallback, size), size) ?: return
     Image(image, contentDescription = null, modifier = modifier, contentScale = scale, alpha = alpha)
 }
 
 /** The list of games, next to the art of the selected one. */
 @Composable
 private fun GamesPage(activity: HomeActivity) {
-    val console = (Home.page as? Page.Games)?.console
-    val game = Home.selected?.game
+    val page = Home.page
+    val console = if (page is Page.RemoteGames) page.platform.console else (page as? Page.Games)?.console
+    val tile = Home.selected
+    val game = tile?.game
     Box(Modifier.fillMaxSize()) {
         if (game != null) Backdrop(game)
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -275,10 +323,14 @@ private fun GamesPage(activity: HomeActivity) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
                 ) {
-                    if (game != null) GameDetails(activity, game)
+                    if (tile != null && game != null) GameDetails(activity, tile, game)
                 }
             }
-            Footer(console?.name ?: "All games", "A  Play     Y  Options     B  Back")
+            val title = console?.name ?: "All games"
+            Footer(
+                title = if (page is Page.RemoteGames) "RomM  ·  $title" else title,
+                hints = "A  ${tile?.let(Home::gameAction) ?: "Play"}     Y  Options     L1 R1  Letter     B  Back",
+            )
         }
     }
 }
@@ -335,6 +387,9 @@ private fun GameList(activity: HomeActivity, console: Console?, modifier: Modifi
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                Home.mark(tile)?.let {
+                    Text(it, color = if (selected) OnLightning else palette.accentText, style = MaterialTheme.typography.labelSmall)
+                }
                 if (console == null) {
                     Text(
                         text = tile.game?.let { consoleById(it.consoleId)?.short }.orEmpty(),
@@ -348,12 +403,12 @@ private fun GameList(activity: HomeActivity, console: Console?, modifier: Modifi
 }
 
 @Composable
-private fun ColumnScope.GameDetails(activity: HomeActivity, game: Game) {
+private fun ColumnScope.GameDetails(activity: HomeActivity, tile: Tile, game: Game) {
     Box(
         modifier = Modifier.weight(1f, fill = false).clickable { Home.activate(activity) },
         contentAlignment = Alignment.Center,
     ) {
-        val image = rememberImage(Home.image(game, Art.Box) ?: Home.image(game, Art.Screen), LARGE)
+        val image = rememberImage(imageFile(game, Art.Box, Art.Screen, LARGE), LARGE)
         if (image != null) {
             Image(
                 bitmap = image,
@@ -376,7 +431,7 @@ private fun ColumnScope.GameDetails(activity: HomeActivity, game: Game) {
         overflow = TextOverflow.Ellipsis,
     )
     Text(
-        text = "${consoleById(game.consoleId)?.name}  ·  ${Home.emulatorName(game)}",
+        text = Home.details(tile),
         color = palette.soft,
         style = MaterialTheme.typography.bodyMedium,
     )
@@ -403,8 +458,8 @@ fun PreviewScreen(activity: HomeActivity) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
         ) {
-            if (game != null) {
-                GameDetails(activity, game)
+            if (tile != null && game != null) {
+                GameDetails(activity, tile, game)
             } else if (tile != null) {
                 Text(
                     text = tile.label(),
@@ -413,8 +468,9 @@ fun PreviewScreen(activity: HomeActivity) {
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center,
                 )
-                if (tile is Tile.OfConsole) {
-                    Text(games(tile.count), color = palette.soft, style = MaterialTheme.typography.titleLarge)
+                val count = (tile as? Tile.OfConsole)?.count ?: (tile as? Tile.OfPlatform)?.platform?.count
+                if (count != null) {
+                    Text(games(count), color = palette.soft, style = MaterialTheme.typography.titleLarge)
                 }
             }
         }

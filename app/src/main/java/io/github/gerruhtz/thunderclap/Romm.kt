@@ -1,5 +1,6 @@
 package io.github.gerruhtz.thunderclap
 
+import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -22,39 +23,99 @@ class Romm(private val server: String, private val token: String) : ArtSource {
 
     override fun covers(consoleId: String) = true
 
-    override fun open(game: Game, art: Art): InputStream? {
-        val path = library[game.consoleId]?.best(game.fileName)?.images?.get(art) ?: return null
+    override fun open(game: Game, art: Art): InputStream? =
+        library[game.consoleId]?.best(game.fileName)?.images?.get(art)?.let(::image)
+
+    /** Artwork for one game we know the number of, without getting the whole library. */
+    fun artFor(remote: RemoteGame): ArtSource = object : ArtSource {
+        private val paths: Map<Art, String> by lazy {
+            httpGet("$server/api/roms/${remote.id}", token)?.let { images(json(it)) }.orEmpty()
+        }
+
+        override val name = this@Romm.name
+
+        override fun covers(consoleId: String) = true
+
+        override fun open(game: Game, art: Art): InputStream? = paths[art]?.let(::image)
+    }
+
+    /** The consoles we know, in our own order. */
+    fun platforms(): List<Platform> {
+        val text = httpGet("$server/api/platforms", token)?.use { it.readBytes().decodeToString() }
+            ?: throw IOException("No console list")
+        return parse {
+            JSONArray(text).objects().mapNotNull { json ->
+                val console = console(json, "fs_slug", "slug") ?: return@mapNotNull null
+                Platform(json.getInt("id"), console, json.optInt("rom_count"))
+            }
+        }.filter { it.count > 0 }.sortedBy { consoles.indexOf(it.console) }
+    }
+
+    fun games(platform: Platform): List<RemoteGame> {
+        val found = roms("platform_ids=${platform.id}&with_provider_metadata=false")
+            .filter { !it.optBoolean("missing_from_fs") && it.optBoolean("has_file_on_disk", true) }
+            .associate { json ->
+                val name = json.optString("fs_name")
+                val game = Game("$REMOTE${json.getInt("id")}", safeFileName(name), cleanTitle(name), platform.console.id)
+                game.uri to RemoteGame(
+                    id = json.getInt("id"),
+                    game = game,
+                    serverName = name,
+                    size = json.optLong("fs_size_bytes"),
+                    cover = ownPath(json.text("path_cover_large")),
+                    smallCover = ownPath(json.text("path_cover_small")),
+                    singleFile = json.optBoolean("has_simple_single_file", !json.optBoolean("multi")),
+                )
+            }
+        return inOrder(found.values.map { it.game }).map { found.getValue(it.uri).copy(game = it) }
+    }
+
+    /** The game itself, from byte [have] on if possible. */
+    fun content(remote: RemoteGame, have: Long, version: String?): Resumed =
+        httpResume("$server/api/roms/${remote.id}/content/${Uri.encode(remote.serverName)}", token, have, version)
+
+    fun image(path: String): InputStream? {
         val url = server + if (path.startsWith("/")) path else RESOURCES + path
         return httpGet(url.replace(" ", "%20"), token)
     }
 
     private fun load(): Map<String, TitleIndex<Entry>> {
         val entries = mutableMapOf<String, MutableList<Entry>>()
-        var offset = 0
-        do {
-            val url = "$server/api/roms?limit=$PAGE_SIZE&offset=$offset&with_provider_metadata=true"
-            val text = httpGet(url, token)?.use { it.readBytes().decodeToString() } ?: throw IOException("No game list")
-            val items = parse { JSONObject(text).getJSONArray("items") }
-            for (rom in items.objects()) {
-                val console = consoleForFolder(rom.optString("platform_fs_slug"))
-                    ?: consoleForFolder(rom.optString("platform_slug")) ?: continue
-                entries.getOrPut(console.id) { mutableListOf() } += Entry(rom.optString("fs_name_no_ext"), images(rom))
-            }
-            offset += items.length()
-        } while (items.length() == PAGE_SIZE)
-        ProbeLog.add("RomM has $offset games")
+        for (rom in roms("with_provider_metadata=true")) {
+            val console = console(rom, "platform_fs_slug", "platform_slug") ?: continue
+            entries.getOrPut(console.id) { mutableListOf() } += Entry(rom.optString("fs_name_no_ext"), images(rom))
+        }
+        ProbeLog.add("RomM has ${entries.values.sumOf { it.size }} games")
         return entries.mapValues { (_, list) -> TitleIndex(list) { it.fileName } }
     }
+
+    /** Page by page, as a whole library with metadata can be tens of megabytes. */
+    private fun roms(query: String): Sequence<JSONObject> = sequence {
+        var offset = 0
+        do {
+            val url = "$server/api/roms?$query&limit=$PAGE_SIZE&offset=$offset&with_char_index=false&with_rom_id_index=false"
+            val items = parse { json(httpGet(url, token) ?: throw IOException("No game list")).getJSONArray("items") }
+            yieldAll(items.objects())
+            offset += items.length()
+        } while (items.length() == PAGE_SIZE)
+    }
+
+    private fun json(input: InputStream): JSONObject = parse { JSONObject(input.use { it.readBytes().decodeToString() }) }
+
+    private fun console(json: JSONObject, vararg keys: String): Console? =
+        keys.firstNotNullOfOrNull { consoleForFolder(json.optString(it)) }
+
+    /** Some paths are links to other sites, which our token must never go to. */
+    private fun ownPath(path: String?): String? = path?.takeUnless { "://" in it }
 
     private fun images(rom: JSONObject): Map<Art, String> {
         val scraped = rom.optJSONObject("ss_metadata")
         val screens = rom.optJSONArray("merged_screenshots") ?: JSONArray()
         return mapOf(
             Art.Box to (rom.text("path_cover_large") ?: scraped?.text("box2d_path")),
-            // Some are links to other sites, which our token must never go to.
             Art.Screen to (0 until screens.length()).map { screens.optString(it) }.find { it.startsWith("/") },
             Art.Hero to scraped?.text("fanart_path"),
-        ).mapNotNull { (art, path) -> path?.takeUnless { "://" in it }?.let { art to it } }.toMap()
+        ).mapNotNull { (art, path) -> ownPath(path)?.let { art to it } }.toMap()
     }
 
     companion object {
