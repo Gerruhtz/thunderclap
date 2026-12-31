@@ -30,7 +30,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 
-enum class Account { RomM, SteamGridDB }
+enum class Account { RomM, SteamGridDB, RetroAchievements }
 
 /** Where the user connects an account. The only place with a keyboard. */
 @Composable
@@ -51,6 +51,7 @@ fun AccountScreen(account: Account) {
             when (account) {
                 Account.RomM -> RommForm()
                 Account.SteamGridDB -> SteamGridDbForm()
+                Account.RetroAchievements -> RetroAchievementsForm()
             }
             Home.message?.let { Text(it, color = palette.accentText) }
         }
@@ -96,6 +97,31 @@ private fun SteamGridDbForm() {
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
     )
     Buttons(enabled = key.isNotBlank()) { Home.connectSteamGridDb(key.trim()) }
+}
+
+@Composable
+private fun RetroAchievementsForm() {
+    var user by remember { mutableStateOf("") }
+    var key by remember { mutableStateOf("") }
+    Text("Your web API key is under Authentication on this page:", color = palette.text)
+    Text("retroachievements.org/settings", color = palette.text, style = MaterialTheme.typography.titleMedium)
+    OutlinedTextField(
+        value = user,
+        onValueChange = { user = it },
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text("Username") },
+        singleLine = true,
+    )
+    OutlinedTextField(
+        value = key,
+        onValueChange = { key = it },
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text("Web API key") },
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+    )
+    Buttons(enabled = user.isNotBlank() && key.isNotBlank()) { Home.connectRetroAchievements(user.trim(), key.trim()) }
 }
 
 @Composable

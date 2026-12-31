@@ -57,6 +57,11 @@ sealed interface Page {
     data class RemoteGames(val platform: Platform) : Page
     data object Settings : Page
 
+    /** The user's games on RetroAchievements. */
+    data object Achievements : Page
+
+    data class GameAchievements(val id: Int, val title: String) : Page
+
     /** Games with [query] in their name, here and on RomM. */
     data class Search(val query: String) : Page
 }
@@ -65,6 +70,7 @@ sealed interface Page {
 enum class Tab(val label: String, val home: Page) {
     Games("Games", Page.Consoles),
     Apps("Android apps", Page.Apps),
+    Achievements("RetroAchievements", Page.Achievements),
     RomM("RomM library", Page.Remote),
     Settings("Settings", Page.Settings),
 }
@@ -74,11 +80,15 @@ val Page.tab: Tab
         Page.Consoles, is Page.Games, is Page.Search -> Tab.Games
         Page.Apps -> Tab.Apps
         Page.Remote, is Page.RemoteGames -> Tab.RomM
+        Page.Achievements, is Page.GameAchievements -> Tab.Achievements
         Page.Settings -> Tab.Settings
     }
 
 /** Pages with one game after another, which the top screen shows as a list. */
 val Page.isList: Boolean get() = this is Page.Games || this is Page.RemoteGames || this is Page.Search
+
+/** Pages both screens show as lines in a panel. */
+val Page.isPlainList: Boolean get() = this == Page.Settings || tab == Tab.Achievements
 
 sealed interface Tile {
     val key: String
@@ -113,6 +123,18 @@ sealed interface Tile {
 
     data class OfApp(val app: AppEntry) : Tile {
         override val key get() = app.component.flattenToString()
+    }
+
+    data class OfPlayed(val played: PlayedGame) : Tile {
+        override val key get() = "played:${played.id}"
+    }
+
+    data class OfAchievement(val achievement: Achievement) : Tile {
+        override val key get() = "achievement:${achievement.id}"
+    }
+
+    data object Achievements : Tile {
+        override val key get() = "achievements"
     }
 
     data object AllApps : Tile {
@@ -255,6 +277,10 @@ object Home {
         get() = store.hadBottomScreen()
         set(value) = store.setHadBottomScreen(value)
 
+    private lateinit var achievements: AchievementLibrary
+    private var achievementsFrom: Page = Page.Achievements
+    private lateinit var proxy: OfflineProxy
+    private var proxyStatus by mutableStateOf<ProxyStatus?>(null)
     private lateinit var saves: SaveSync
     private var savesJob: Job? = null
     private var savesChecked = 0L
@@ -267,6 +293,7 @@ object Home {
     fun onTopShown() {
         topShowing = true
         syncSaves(quiet = true)
+        refreshProxy()
     }
 
     fun start(applicationContext: Context) {
@@ -276,6 +303,8 @@ object Home {
         artwork = Artwork(context)
         jingles = Jingles(context)
         saves = SaveSync(context, store)
+        achievements = AchievementLibrary(scope, context)
+        proxy = OfflineProxy(context)
         jinglesOn = store.jinglesOn()
         remote = RemoteLibrary(scope, context, Downloader(context, store), Mover(context), ::addDownloaded, ::removeDeleted)
         loadSources()
@@ -308,6 +337,7 @@ object Home {
                 }
                 // The top screen has tabs for these.
                 if (browsingOnBottom) {
+                    if (achievements.connected) add(Tile.Achievements)
                     if (remote.romm != null) add(Tile.Remote)
                     add(Tile.AllApps)
                     add(Tile.Settings)
@@ -320,6 +350,8 @@ object Home {
             is Page.RemoteGames -> remote.games(page.platform).map { Tile.OfRemote(it) }
             is Page.Search -> games.filter { matches(it.title, page.query) }.map { Tile.OfGame(it) } +
                 remote.found.filter { localCopy(it) == null }.map { Tile.OfRemote(it) }
+            Page.Achievements -> achievements.played.map { Tile.OfPlayed(it) }
+            is Page.GameAchievements -> achievements.of(page.id).map { Tile.OfAchievement(it) }
             Page.Settings -> settings().mapIndexed { index, item -> Tile.OfSetting(item, index) }
         }
     }
@@ -329,13 +361,21 @@ object Home {
         get() = when {
             tiles.isNotEmpty() -> null
             page.tab == Tab.RomM -> remote.status
+            page.tab == Tab.Achievements -> achievements.status
             page is Page.Search -> remote.status ?: "Nothing found"
             page.tab == Tab.Games && progress == null -> "No games found"
             else -> null
         }
 
-    /** RomM only has a tab for those who use it. */
-    val tabs: List<Tab> get() = Tab.entries.filter { it != Tab.RomM || remote.romm != null }
+    /** Only those the user has an account for. */
+    val tabs: List<Tab>
+        get() = Tab.entries.filter {
+            when (it) {
+                Tab.RomM -> remote.romm != null
+                Tab.Achievements -> achievements.connected
+                else -> true
+            }
+        }
 
     /** Goes back to where the user was in [tab], or to its start if it is already open. */
     fun openTab(tab: Tab) {
@@ -348,6 +388,8 @@ object Home {
             Page.Remote -> remote.load(null)
             is Page.RemoteGames -> remote.load(opened.platform)
             Page.Apps -> refreshApps()
+            Page.Achievements -> achievements.loadPlayed()
+            is Page.GameAchievements -> achievements.loadGame(opened.id)
             else -> {}
         }
     }
@@ -359,7 +401,7 @@ object Home {
     }
 
     /** Whether the page is one long list rather than a grid. */
-    private val showsList: Boolean get() = page == Page.Settings || (page.isList && !browsingOnBottom)
+    private val showsList: Boolean get() = page.isPlainList || (page.isList && !browsingOnBottom)
 
     val selection: Int get() = (selections[page] ?: 0).coerceIn(0, (tiles.size - 1).coerceAtLeast(0))
 
@@ -391,7 +433,7 @@ object Home {
     }
 
     private fun sourceOf(game: Game): Source? =
-        remote.hasCopy(game)?.let { if (it && game.related.isEmpty()) Source.RomM else Source.Manual }
+        remote.hasCopy(game)?.let { if (it) Source.RomM else Source.Manual }
 
     /** A mark for games on RomM: whether we have it, or how far the download is. */
     fun mark(tile: Tile): String? {
@@ -421,7 +463,7 @@ object Home {
 
     /** Our own copy, which may be unpacked and so have another extension. */
     private fun localCopy(remote: RemoteGame): Game? =
-        localNames[remote.game.consoleId to remote.game.fileName.nameKey()]
+        localNames[remote.game.consoleId to remote.game.fileName.let { if (remote.singleFile) it.nameKey() else it.lowercase() }]
 
     private fun isDownloading(game: RemoteGame): Boolean =
         remote.state(game.game.uri).isActive
@@ -476,7 +518,7 @@ object Home {
         val tiles = tiles
         if (tiles.isEmpty()) return
         val target = if (showsList) {
-            (selection + dy + if (page.isList) dx * LIST_JUMP else 0).coerceIn(0, tiles.lastIndex)
+            (selection + dy + if (page != Page.Settings) dx * LIST_JUMP else 0).coerceIn(0, tiles.lastIndex)
         } else {
             GridLayout(tiles.map { it.span }, columns).move(selection, dx, dy)
         }
@@ -511,6 +553,12 @@ object Home {
                 page = Page.RemoteGames(tile.platform)
             }
             is Tile.OfApp -> activity.launchOn(tile.app, TOP_DISPLAY)
+            Tile.Achievements -> {
+                achievements.loadPlayed()
+                page = Page.Achievements
+            }
+            is Tile.OfPlayed -> openAchievements(tile.played.id, tile.played.title)
+            is Tile.OfAchievement -> Unit
             Tile.AllApps -> {
                 refreshApps()
                 page = Page.Apps
@@ -543,8 +591,60 @@ object Home {
             menu != null -> menu = null
             page is Page.RemoteGames -> page = Page.Remote
             page is Page.Search -> page = searchedFrom
+            page is Page.GameAchievements -> page = achievementsFrom
             else -> page = Page.Consoles
         }
+    }
+
+    private fun openAchievements(id: Int, title: String) {
+        achievementsFrom = page
+        achievements.loadGame(id)
+        page = Page.GameAchievements(id, title)
+    }
+
+    suspend fun badge(url: String): File? = achievements.image(url)
+
+    private fun achievementItems(game: Game): List<MenuItem> {
+        if (!achievements.connected || !hasAchievements(game.consoleId)) return emptyList()
+        return listOf(
+            MenuItem("Achievements") {
+                message = "Looking for achievements…"
+                scope.launch {
+                    message = try {
+                        val id = achievements.find(game)
+                        if (id != null) openAchievements(id, game.title)
+                        if (id == null) "RetroAchievements doesn't have ${game.title}" else null
+                    } catch (e: IOException) {
+                        "Can't reach RetroAchievements"
+                    }
+                }
+            },
+        )
+    }
+
+    /** Null without RAOfflineProxy. */
+    private fun proxyItem(): MenuItem? {
+        val status = proxyStatus ?: return null
+        return MenuItem("Offline achievements: ${status.label}", checked = status.running) { activity ->
+            if (proxy.mayControl) switchProxy(!status.running) else activity.askToControlProxy()
+        }
+    }
+
+    fun onProxyAnswer(allowed: Boolean) {
+        val status = proxyStatus ?: return
+        if (allowed) switchProxy(!status.running) else message = "RAOfflineProxy can only be opened by hand then"
+    }
+
+    private fun switchProxy(on: Boolean) {
+        message = if (on) "Starting RAOfflineProxy…" else "Stopping RAOfflineProxy…"
+        scope.launch {
+            message = withContext(Dispatchers.IO) { proxy.switch(on) }
+            refreshProxy()
+        }
+    }
+
+    private fun refreshProxy() {
+        scope.launch { proxyStatus = withContext(Dispatchers.IO) { if (proxy.isInstalled) proxy.status() else null } }
     }
 
     fun startSearch() {
@@ -563,8 +663,7 @@ object Home {
         val console = consoleById(game.game.consoleId) ?: return
         val extension = game.game.fileName.substringAfterLast('.', "").lowercase()
         when {
-            !game.singleFile -> message = "Games made of several files can't be downloaded yet"
-            extension !in console.extensions -> message = "Thunderclap doesn't know .$extension games for ${console.name}"
+            game.singleFile && extension !in console.extensions -> message = "Thunderclap doesn't know .$extension games for ${console.name}"
             !store.canSave() -> {
                 menuSelection = 0
                 menu = Menu(
@@ -598,7 +697,7 @@ object Home {
     private fun moveItems(game: Game): List<MenuItem> {
         val state = remote.state(game.uri)
         if (state.isActive) return listOf(MenuItem("Cancel (${state?.label})") { remote.cancel(game.uri) })
-        val size = Formatter.formatShortFileSize(context, game.size)
+        val size = Formatter.formatShortFileSize(context, game.totalSize)
         return when (sourceOf(game)) {
             Source.RomM -> listOf(
                 MenuItem("Delete from this device") {
@@ -607,12 +706,8 @@ object Home {
             )
             Source.Manual -> listOf(
                 MenuItem("Move to RomM") {
-                    if (game.related.isNotEmpty()) {
-                        message = "Games made of several files can't be moved to RomM yet"
-                    } else {
-                        confirm("Upload ${game.title} to RomM and then delete it here?", "Move ($size)") {
-                            withWriteAccess { moveToRomm(game) }
-                        }
+                    confirm("Upload ${game.title} to RomM and then delete it here?", "Move ($size)") {
+                        withWriteAccess { moveToRomm(game) }
                     }
                 },
             )
@@ -907,6 +1002,8 @@ object Home {
             accountItem(Account.RomM),
         ) + listOfNotNull(
             if (remote.romm == null) null else MenuItem("Sync saves with RomM", checked = savesReady && store.saveFolders().isNotEmpty()) { openSavesMenu() },
+            accountItem(Account.RetroAchievements),
+            proxyItem(),
             accountItem(Account.SteamGridDB),
             MenuItem("Hardware test") { debug = true },
         )
@@ -931,7 +1028,7 @@ object Home {
         val installed = installedEmulators(context, game.consoleId)
         return Menu(
             game.title,
-            listOf(MenuItem("Play") { play(it, game) }) + moveItems(game) + saveItems(game) + jingleItems(game) +
+            listOf(MenuItem("Play") { play(it, game) }) + achievementItems(game) + moveItems(game) + saveItems(game) + jingleItems(game) +
                 installed.map { emulator ->
                     MenuItem("This game: ${emulator.name}", emulator == current) {
                         store.chooseForGame(game, emulator)
@@ -1047,6 +1144,9 @@ object Home {
         val romm = store.login(Account.RomM)?.let { (server, token) -> Romm(server, token) }
         val steamGridDb = store.login(Account.SteamGridDB)?.let { (key, _) -> SteamGridDb(key) }
         sources = listOfNotNull(romm, steamGridDb, Libretro())
+        achievements.connect(store.login(Account.RetroAchievements)?.let { (user, key) -> RetroAchievements(user, key) })
+        tabPages.remove(Tab.Achievements)
+        if (page.tab == Tab.Achievements) page = Page.Consoles
         remote.connect(romm)
         accountChanges++
         // What was open there is from before.
@@ -1097,6 +1197,19 @@ object Home {
                 finishConnecting(Account.SteamGridDB, key to "")
                 // Replaces libretro's images, but not those from RomM.
                 getArtwork(retry = true, from = sources.filter { it !is Libretro })
+            } catch (e: IOException) {
+                message = "Couldn't connect: ${e.message}"
+            }
+        }
+    }
+
+    fun connectRetroAchievements(user: String, key: String) {
+        message = "Connecting…"
+        pairingJob?.cancel()
+        pairingJob = scope.launch {
+            try {
+                withContext(Dispatchers.IO) { RetroAchievements(user, key).check() }
+                finishConnecting(Account.RetroAchievements, user to key)
             } catch (e: IOException) {
                 message = "Couldn't connect: ${e.message}"
             }

@@ -88,7 +88,16 @@ private fun Tile.color(): Color = when (this) {
     else -> game?.let { consoleColor(it.consoleId) } ?: Slate
 }
 
+private fun Tile.subtitle(): String? = when (this) {
+    is Tile.OfPlayed -> played.console
+    is Tile.OfAchievement -> achievement.description + (achievement.earned?.let { "  ·  Earned ${it.take(10)}" } ?: "")
+    else -> null
+}
+
 private fun Tile.label(): String = when (this) {
+    is Tile.OfPlayed -> played.title
+    is Tile.OfAchievement -> achievement.title
+    Tile.Achievements -> "RetroAchievements"
     is Tile.LastPlayed -> game.title
     is Tile.AllGames -> "All games"
     is Tile.OfConsole -> console.name
@@ -114,7 +123,7 @@ fun BrowseScreen(activity: HomeActivity) {
         // Each page gets its own scroll position.
         key(page) {
             when {
-                page == Page.Settings -> SettingsPage(activity)
+                page.isPlainList -> ListPage(activity)
                 showsOne -> GamesPage(activity)
                 else -> TilesPage(activity)
             }
@@ -220,7 +229,7 @@ private fun ButtonGlyph(button: String) {
 }
 
 @Composable
-private fun SettingsPage(activity: HomeActivity) {
+private fun ListPage(activity: HomeActivity) {
     val tiles = Home.tiles
     val selection = Home.selection
     val state = rememberLazyListState()
@@ -229,7 +238,7 @@ private fun SettingsPage(activity: HomeActivity) {
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
-                .widthIn(max = 560.dp)
+                .widthIn(max = if (Home.page == Page.Settings) 560.dp else 760.dp)
                 .padding(horizontal = 20.dp, vertical = 8.dp)
                 .glass(PanelShape),
             state = state,
@@ -237,28 +246,73 @@ private fun SettingsPage(activity: HomeActivity) {
         ) {
             itemsIndexed(tiles, key = { _, tile -> tile.key }) { index, tile ->
                 val checked = (tile as? Tile.OfSetting)?.item?.checked == true
-                PanelRow(tile.label(), selected = index == selection, trailing = if (checked) "✓" else null) {
+                val trailing = when (tile) {
+                    is Tile.OfPlayed -> "${tile.played.earned} of ${tile.played.total}"
+                    is Tile.OfAchievement -> "${tile.achievement.points}"
+                    else -> if (checked) "✓" else null
+                }
+                val icon = (tile as? Tile.OfPlayed)?.played?.icon ?: (tile as? Tile.OfAchievement)?.achievement?.badge
+                PanelRow(tile.label(), index == selection, trailing, tile.subtitle(), icon) {
                     Home.select(index)
                     Home.activate(activity)
                 }
             }
         }
-        Footer("Settings", listOf("A" to "Choose", "B" to "Back"))
+        val page = Home.page
+        when (page) {
+            is Page.GameAchievements -> {
+                val all = tiles.mapNotNull { (it as? Tile.OfAchievement)?.achievement }
+                val earned = all.filter { it.earned != null }
+                Footer(
+                    "${page.title}  ·  ${earned.size} of ${all.size}  ·  ${earned.sumOf { it.points }} points",
+                    listOf("B" to "Back"),
+                )
+            }
+            Page.Achievements -> Footer("RetroAchievements", listOf("A" to "Achievements", "B" to "Back"))
+            else -> Footer("Settings", listOf("A" to "Choose", "B" to "Back"))
+        }
+    }
+}
+
+/** An image from RetroAchievements. */
+@Composable
+private fun Badge(url: String) {
+    val file by produceState<File?>(null, url) {
+        delay(COVER_DELAY_MS)
+        value = Home.badge(url)
+    }
+    Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(palette.text.copy(alpha = 0.1f))) {
+        rememberImage(file, SMALL)?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize()) }
     }
 }
 
 /** A line in a glass panel. */
 @Composable
-private fun PanelRow(label: String, selected: Boolean, trailing: String? = null, onClick: () -> Unit) {
+private fun PanelRow(
+    label: String,
+    selected: Boolean,
+    trailing: String? = null,
+    subtitle: String? = null,
+    icon: String? = null,
+    onClick: () -> Unit,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(if (selected) Lightning else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = if (icon == null) 12.dp else 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, Modifier.weight(1f), color = if (selected) OnLightning else palette.text)
+        if (icon != null) Badge(icon)
+        Column(Modifier.weight(1f)) {
+            Text(label, color = if (selected) OnLightning else palette.text)
+            if (subtitle != null) {
+                Text(subtitle, color = if (selected) OnLightning else palette.soft, style = MaterialTheme.typography.bodySmall)
+            }
+        }
         if (trailing != null) Text(trailing, color = if (selected) OnLightning else palette.accentText)
     }
 }
@@ -416,6 +470,7 @@ private fun TileCard(tile: Tile, selected: Boolean, modifier: Modifier) {
                 }
                 is Tile.OfPlatform -> Symbol(tile.platform.console.short)
                 Tile.Remote -> Symbol("RomM")
+                Tile.Achievements, is Tile.OfPlayed, is Tile.OfAchievement -> Symbol("RA")
                 is Tile.OfApp -> Image(tile.app.icon, contentDescription = null, modifier = Modifier.size(56.dp))
                 is Tile.AllGames -> Symbol("All")
                 Tile.AddFolder -> Symbol("+")

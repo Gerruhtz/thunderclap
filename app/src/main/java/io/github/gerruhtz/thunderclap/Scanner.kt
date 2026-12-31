@@ -22,18 +22,30 @@ data class Game(
     val consoleId: String,
     val related: List<String> = emptyList(),
     val size: Long = 0,
+    /** Of the [related] files together. */
+    val relatedSize: Long = 0,
 ) {
-    /** The same on this device and on RomM, if it is the same file. */
-    val fileKey: String get() = "$consoleId/${fileName.lowercase()}/$size"
+    /** The same on this device and on RomM, if it is the same file or set of files. */
+    val fileKey: String
+        get() = if (related.isEmpty()) {
+            "$consoleId/${fileName.lowercase()}/$size"
+        } else {
+            setKey(consoleId, fileName.substringBeforeLast('.'), totalSize)
+        }
+
+    val totalSize: Long get() = size + relatedSize
 
     /** Whether it is on the RomM server rather than on this device. */
     val isRemote: Boolean get() = uri.startsWith(REMOTE)
 }
 
+/** The [Game.fileKey] of a game made of several files, which is a folder on RomM. */
+fun setKey(consoleId: String, name: String, size: Long): String = "$consoleId/${name.lowercase()}/set/$size"
+
 const val REMOTE = "romm:"
 
 private const val MAX_DEPTH = 4
-private val sheets = setOf("cue", "gdi", "m3u")
+val sheets = setOf("cue", "gdi", "m3u")
 private val tracks = setOf("bin", "img", "raw")
 private val skippedFolders = setOf("savedata", "ppsspp_state", "cheats", "textures", "system")
 
@@ -70,11 +82,11 @@ private fun scanFolder(folder: Node, console: Console?, depth: Int): List<Game> 
         // Only hide tracks that belong to a sheet: a lone .bin can be a whole game.
         if (file.extension in tracks && sheetNames.any { file.name.startsWith(it) }) return@mapNotNull null
         val related = if (file.extension in sheets) {
-            files.filter { it !== file && it.name.startsWith(file.baseName) }.map { it.uri }
+            files.filter { it !== file && it.name.startsWith(file.baseName) }
         } else {
             emptyList()
         }
-        Game(file.uri, file.name, cleanTitle(file.name), owner.id, related, file.size)
+        Game(file.uri, file.name, cleanTitle(file.name), owner.id, related.map { it.uri }, file.size, related.sumOf { it.size })
     }
     if (depth >= MAX_DEPTH) return games
     return games + folders

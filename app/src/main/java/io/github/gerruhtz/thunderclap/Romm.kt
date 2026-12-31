@@ -90,10 +90,10 @@ class Romm(private val server: String, private val token: String) : ArtSource {
         return inOrder(found.values.map { it.game }).map { found.getValue(it.uri).copy(game = it) }
     }
 
-    /** The number of every game RomM has as a single file, by [Game.fileKey]. */
+    /** The number of every game RomM has, by [Game.fileKey]. */
     fun catalog(): Map<String, Int> = roms("with_provider_metadata=false").filter(::isThere).mapNotNull { json ->
         console(json, "platform_fs_slug", "platform_slug")?.let { remoteGame(json, it) }
-    }.filter { it.singleFile }.associate { it.game.fileKey to it.id }
+    }.associate { it.key to it.id }
 
     fun find(platform: Platform, game: Game): Int? =
         games(platform).find { it.singleFile && it.game.fileKey == game.fileKey }?.id
@@ -102,27 +102,50 @@ class Romm(private val server: String, private val token: String) : ArtSource {
     fun has(id: Int, game: Game): Boolean {
         val json = httpGet("$server/api/roms/$id", token)?.let(::json) ?: return false
         val console = consoleById(game.consoleId) ?: return false
-        return isThere(json) && remoteGame(json, console).let { it.singleFile && it.game.fileKey == game.fileKey }
+        return isThere(json) && remoteGame(json, console).key == game.fileKey
     }
+
+    /** The number of the folder a game made of several files is in. */
+    fun findSet(platform: Platform, name: String): Int? =
+        games(platform).find { !it.singleFile && it.game.fileName.equals(name, ignoreCase = true) }?.id
+
+    /** The files of a game itself, without manuals and other extras. */
+    fun files(id: Int): List<RemoteFile> {
+        val json = json(httpGet("$server/api/roms/$id", token) ?: throw IOException("RomM lost the game"))
+        return parse {
+            json.getJSONArray("files").objects()
+                .filter { !it.optBoolean("missing_from_fs") && (it.text("category") ?: "game") == "game" }
+                .map { RemoteFile(it.getInt("id"), it.getString("file_name"), it.getLong("file_size_bytes"), it.text("md5_hash")) }
+        }
+    }
+
+    fun readFile(id: Int, file: RemoteFile): InputStream =
+        httpGet(fileUrl(id, file), token) ?: throw IOException("RomM lost a file of the game")
+
+    fun fileContent(id: Int, file: RemoteFile, have: Long, version: String?): Resumed =
+        httpResume(fileUrl(id, file), token, have, version)
+
+    private fun fileUrl(id: Int, file: RemoteFile) =
+        "$server/api/roms/$id/content/${Uri.encode(file.name)}?file_ids=${file.id}"
 
     fun checksum(id: Int): String? = httpGet("$server/api/roms/$id", token)?.let(::json)?.text("md5_hash")
 
     fun read(id: Int, game: Game): InputStream =
         httpGet("$server/api/roms/$id/content/${Uri.encode(game.fileName)}", token) ?: throw IOException("RomM lost the game")
 
-    /** Null when there is a file with this name already. */
-    fun startUpload(platform: Platform, game: Game, chunks: Int): String? {
+    /** Null when there is a file with this name already. With [into], it becomes one of that game's files. */
+    fun startUpload(platform: Platform, name: String, size: Long, chunks: Int, into: Int? = null): String? {
         val headers = mapOf(
             "x-upload-platform" to "${platform.id}",
             // The real name goes in the body, as headers can't hold every letter.
             "x-upload-filename" to "game",
-            "x-upload-total-size" to "${game.size}",
+            "x-upload-total-size" to "$size",
             "x-upload-total-chunks" to "$chunks",
         )
         val answer = try {
-            httpPost("$server/api/roms/upload/start", JSONObject().put("filename", game.fileName).toString(), token, headers)
+            httpPost("$server/api/roms/upload/start", JSONObject().put("filename", name).put("rom_id", into).toString(), token, headers)
         } catch (e: HttpException) {
-            if (e.status in listOf(400, 409) && "already exists" in e.body) return null
+            if (e.status in listOf(400, 409) && ("already exists" in e.body || into != null && e.status == 409)) return null
             if (e.status == 400) ProbeLog.add("RomM refused the upload: ${e.body}")
             throw e
         }
@@ -209,14 +232,17 @@ class Romm(private val server: String, private val token: String) : ArtSource {
         val id = json.getInt("id")
         val name = json.optString("fs_name")
         val size = json.optLong("fs_size_bytes")
+        val singleFile = json.optBoolean("has_simple_single_file", !json.optBoolean("multi"))
+        // A folder has no extension, but can have a dot in its name.
+        val title = cleanTitle(if (singleFile) name else "$name.set")
         return RemoteGame(
             id = id,
-            game = Game("$REMOTE$id", safeFileName(name), cleanTitle(name), console.id, size = size),
+            game = Game("$REMOTE$id", safeFileName(name), title, console.id, size = size),
             serverName = name,
             size = size,
             cover = ownPath(json.text("path_cover_large")),
             smallCover = ownPath(json.text("path_cover_small")),
-            singleFile = json.optBoolean("has_simple_single_file", !json.optBoolean("multi")),
+            singleFile = singleFile,
         )
     }
 

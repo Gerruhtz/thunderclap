@@ -48,4 +48,6 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.activity.compose)
     testImplementation(libs.junit)
+    // Android's own JSON classes do nothing in unit tests.
+    testImplementation(libs.json)
 }

@@ -84,4 +84,10 @@ class ScannerTest {
         )
         expected.forEach { (name, title) -> assertEquals(title, cleanTitle(name)) }
     }
+
+    @Test
+    fun `a game made of several files is the same as its folder on RomM`() {
+        val game = Game("uri", "Dr. X (USA).cue", "Dr. X", "psx", listOf("a", "b"), size = 10, relatedSize = 90)
+        assertEquals(setKey("psx", "Dr. X (USA)", 100), game.fileKey)
+    }
 }

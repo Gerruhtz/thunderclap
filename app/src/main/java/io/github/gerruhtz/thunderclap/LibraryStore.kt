@@ -98,6 +98,7 @@ class LibraryStore(private val context: Context) {
                     consoleId = json.getString("console"),
                     related = json.getJSONArray("related").let { a -> List(a.length()) { a.getString(it) } },
                     size = json.optLong("size"),
+                    relatedSize = json.optLong("relatedSize"),
                 )
             }
         } catch (e: JSONException) {
@@ -118,6 +119,7 @@ class LibraryStore(private val context: Context) {
                     .put("console", it.consoleId)
                     .put("related", JSONArray(it.related))
                     .put("size", it.size)
+                    .put("relatedSize", it.relatedSize)
             },
         )
         val temporary = File(context.filesDir, "library.json.tmp")

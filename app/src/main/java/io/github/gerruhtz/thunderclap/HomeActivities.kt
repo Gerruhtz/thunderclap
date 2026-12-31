@@ -150,6 +150,10 @@ abstract class HomeActivity(private val role: String) : ComponentActivity() {
         if (uri != null) Home.addRoot(uri) else Home.onNoFolder()
     }
 
+    private val proxyRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) { Home.onProxyAnswer(it) }
+
+    fun askToControlProxy() = proxyRequest.launch(OfflineProxy.PERMISSION)
+
     /** Opens at [current], if given. */
     fun pickFolder(current: Uri? = null) = folderPicker.launch(
         current?.let { DocumentsContract.buildDocumentUriUsingTree(it, DocumentsContract.getTreeDocumentId(it)) },

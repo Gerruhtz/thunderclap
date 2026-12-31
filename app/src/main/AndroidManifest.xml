@@ -11,12 +11,16 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- For turning RAOfflineProxy on and off. The user is asked first. -->
+    <uses-permission android:name="com.raofflineproxy.permission.CONTROL_PROXY" />
+
     <!-- Lets us list launchable apps without QUERY_ALL_PACKAGES. -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <provider android:authorities="com.raofflineproxy.config" />
     </queries>
 
     <!-- Clear text traffic is for RomM servers at home, which rarely have HTTPS. -->

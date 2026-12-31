@@ -35,7 +35,13 @@ data class RemoteGame(
     val cover: String?,
     val smallCover: String?,
     val singleFile: Boolean,
-)
+) {
+    /** What [Game.fileKey] is for our own copy. */
+    val key: String get() = if (singleFile) game.fileKey else setKey(game.consoleId, game.fileName, size)
+}
+
+/** One of the files of a game on the RomM server. */
+class RemoteFile(val id: Int, val name: String, val size: Long, val checksum: String?)
 
 sealed interface DownloadState {
     data object Waiting : DownloadState
@@ -244,7 +250,7 @@ class RemoteLibrary(
                 undo = { downloader.discard(remote) },
             ) { server ->
                 save(server, remote)
-                catalog?.let { keepCatalog(it + (remote.game.fileKey to remote.id)) }
+                catalog?.let { keepCatalog(it + (remote.key to remote.id)) }
                 onDownloaded(remote)
                 ProbeLog.add("Downloaded ${remote.size} bytes in ${(SystemClock.elapsedRealtime() - started) / 1000} s")
             },
@@ -253,7 +259,7 @@ class RemoteLibrary(
 
     /** Deletes a game here that RomM has a copy of. */
     fun deleteLocal(game: Game) = add(
-        Transfer(game.uri, game.title, DownloadState.Running(0, game.size, "Checking")) { server ->
+        Transfer(game.uri, game.title, DownloadState.Running(0, game.totalSize, "Checking")) { server ->
             val id = catalog?.get(game.fileKey) ?: throw DownloadRefused("RomM doesn't have this game")
             mover.delete(server, game, id) { show(game.uri, it) }
             onDeleted(game)
@@ -262,7 +268,7 @@ class RemoteLibrary(
 
     /** Uploads a game to RomM, and then deletes it here. */
     fun moveToRomm(game: Game) = add(
-        Transfer(game.uri, game.title, DownloadState.Running(0, game.size, "Uploading")) { server ->
+        Transfer(game.uri, game.title, DownloadState.Running(0, game.totalSize, "Uploading")) { server ->
             mover.move(server, game) { show(game.uri, it) }
             onDeleted(game)
             refreshCatalog(force = true)
