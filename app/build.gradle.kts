@@ -13,7 +13,7 @@ android {
         applicationId = "io.github.gerruhtz.thunderclap"
         minSdk = 33 // The Thor ships with Android 13.
         targetSdk = 37
-        versionCode = 1
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
         versionName = "0.0.1"
     }
 

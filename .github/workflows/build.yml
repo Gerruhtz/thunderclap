@@ -45,3 +45,24 @@ jobs:
           name: thunderclap-debug
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+  # Keeps one rolling pre-release with the latest build of main.
+  publish-dev:
+    needs: gradle
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: thunderclap-debug
+      - run: |
+          mv app-debug.apk thunderclap-debug.apk
+          gh release delete dev --yes --cleanup-tag || true
+          gh release create dev thunderclap-debug.apk --prerelease --target "$GITHUB_SHA" \
+            --title "Development build $GITHUB_RUN_NUMBER" \
+            --notes "Automatic debug build of $GITHUB_SHA"

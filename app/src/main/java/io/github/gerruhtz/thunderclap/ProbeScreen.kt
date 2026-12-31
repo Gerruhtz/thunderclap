@@ -37,7 +37,7 @@ import kotlinx.coroutines.withContext
 fun ProbeScreen(
     role: String,
     displayId: Int,
-    focused: Boolean,
+    hasControls: Boolean,
     inputCount: Int,
     lastInput: String,
     onLaunch: (AppEntry, Int) -> Unit,
@@ -47,7 +47,7 @@ fun ProbeScreen(
     val apps by produceState(emptyList<AppEntry>()) {
         value = withContext(Dispatchers.IO) { loadApps(context) }
     }
-    var target by remember { mutableIntStateOf(Display.DEFAULT_DISPLAY) }
+    var target by remember { mutableIntStateOf(displayId) }
 
     MaterialTheme(colorScheme = darkColorScheme()) {
         Surface(Modifier.fillMaxSize()) {
@@ -56,7 +56,7 @@ fun ProbeScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text("$role home on display $displayId", style = MaterialTheme.typography.titleLarge)
-                Text("Focus: ${if (focused) "yes" else "NO"}   Inputs: $inputCount   Last: $lastInput")
+                Text("Controls: ${if (hasControls) "this screen" else "other screen"}   Inputs: $inputCount   Last: $lastInput")
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     displays.forEach { display ->

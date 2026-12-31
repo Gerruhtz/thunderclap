@@ -22,7 +22,9 @@ class SecondaryHomeActivity : ProbeActivity("Secondary")
 
 /** Records everything that shows which screen has focus and controller input. */
 abstract class ProbeActivity(private val role: String) : ComponentActivity() {
-    private var focused by mutableStateOf(false)
+    // Window focus is per display on the Thor, so both screens can have it at once.
+    // Only the top resumed activity receives the controls.
+    private var hasControls by mutableStateOf(false)
     private var inputCount by mutableIntStateOf(0)
     private var lastInput by mutableStateOf("none yet")
 
@@ -37,7 +39,7 @@ abstract class ProbeActivity(private val role: String) : ComponentActivity() {
             ProbeScreen(
                 role = role,
                 displayId = display?.displayId ?: 0,
-                focused = focused,
+                hasControls = hasControls,
                 inputCount = inputCount,
                 lastInput = lastInput,
                 onLaunch = { app, displayId -> launchOn(app, displayId) },
@@ -62,12 +64,12 @@ abstract class ProbeActivity(private val role: String) : ComponentActivity() {
 
     override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
         super.onTopResumedActivityChanged(isTopResumedActivity)
+        hasControls = isTopResumedActivity
         log("top resumed = $isTopResumedActivity")
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        focused = hasFocus
         log("window focus = $hasFocus")
     }
 
@@ -75,7 +77,9 @@ abstract class ProbeActivity(private val role: String) : ComponentActivity() {
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-            recordInput(KeyEvent.keyCodeToString(event.keyCode))
+            val key = KeyEvent.keyCodeToString(event.keyCode)
+            recordInput(key)
+            log("$key from ${event.device?.name ?: "unknown device"}")
         }
         return super.dispatchKeyEvent(event)
     }

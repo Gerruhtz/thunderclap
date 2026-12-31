@@ -16,9 +16,8 @@ answers three questions about the Thor:
 
 ## Getting a build
 
-GitHub Actions builds an APK for every push. Open the latest run under
-**Actions** and download the `thunderclap-debug` artifact (a zip containing the
-APK; requires a GitHub login).
+GitHub Actions builds every push. The latest build of `main` is always the
+[`dev` pre-release](https://github.com/Gerruhtz/thunderclap/releases/tag/dev).
 
 Debug builds are signed with the key in `app/debug.keystore`, which is public so
 that builds from any machine can update each other. It proves nothing about who
