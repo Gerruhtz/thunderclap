@@ -51,6 +51,10 @@ const val REMOTE = "romm:"
 private const val MAX_DEPTH = 4
 val sheets = setOf("cue", "gdi", "m3u")
 private val tracks = setOf("bin", "img", "raw")
+/** The tracks of a GDI disc are not named after it. */
+private val gdiTrack = Regex("""track\d+\.(bin|raw|iso|wav)""", RegexOption.IGNORE_CASE)
+/** Firmware that arcade emulators want next to the games. */
+private val firmware = setOf("neogeo.zip", "neogeo.7z", "pgm.zip", "qsound.zip", "qsound_hle.zip", "skns.zip", "decocass.zip", "isgsm.zip", "nmk004.zip")
 private val skippedFolders = setOf("savedata", "ppsspp_state", "cheats", "textures", "system")
 
 fun scan(roots: List<Node>): List<Game> =
@@ -78,6 +82,7 @@ private fun scanFolder(folder: Node, console: Console?, depth: Int): List<Game> 
 
     val games = files.mapNotNull { file ->
         if (file.name.startsWith(".")) return@mapNotNull null
+        if (console?.id in arcadeConsoles && file.name.lowercase() in firmware) return@mapNotNull null
         val owner = when {
             console == null -> consoleForExtension(file.extension)
             file.extension in console.extensions -> console
@@ -86,7 +91,9 @@ private fun scanFolder(folder: Node, console: Console?, depth: Int): List<Game> 
         // Only hide tracks that belong to a sheet: a lone .bin can be a whole game.
         if (file.extension in tracks && sheetNames.any { file.name.startsWith(it) }) return@mapNotNull null
         val related = if (file.extension in sheets) {
-            files.filter { it !== file && it.name.startsWith(file.baseName) }
+            files.filter {
+                it !== file && (it.name.startsWith(file.baseName) || file.extension == "gdi" && sheetNames.size == 1 && gdiTrack.matches(it.name))
+            }
         } else {
             emptyList()
         }

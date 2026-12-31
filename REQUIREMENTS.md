@@ -44,6 +44,7 @@ version yet.
   offered.
 - A dedicated emulator is the default over RetroArch. The user can choose another
   per console or per game.
+- How to start an emulator comes from ES-DE's list where it has one, not from guesses.
 
 ### Metadata and artwork
 

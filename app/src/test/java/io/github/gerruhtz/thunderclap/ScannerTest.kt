@@ -100,4 +100,16 @@ class ScannerTest {
         assertNotEquals(key("Zelda.zip"), key("Zelda 2.zip"))
         assertNotEquals(key("Zelda.zip"), key("Zelda.zip", size = 6))
     }
+
+    @Test
+    fun `the tracks of a GDI disc belong to it`() {
+        val disc = folder("Game (USA)", file("Game (USA).gdi"), file("track01.bin"), file("track02.raw"), file("notes.txt"))
+        val game = scan(listOf(folder("dreamcast", disc))).single()
+        assertEquals(listOf("uri:track01.bin", "uri:track02.raw"), game.related)
+    }
+
+    @Test
+    fun `arcade firmware is not a game`() {
+        assertEquals(setOf("neogeo" to "mslug.zip"), scanNames(folder("neogeo", file("mslug.zip"), file("neogeo.zip"))))
+    }
 }

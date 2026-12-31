@@ -16,10 +16,11 @@ class Wikipedia : InfoSource {
     private class Article(val title: String, val item: String?)
 
     override suspend fun info(games: List<Game>): Map<Game, GameInfo> {
-        val names = games.associateWith { namesFor(it.title) }
+        val named = games.filter { it.consoleId !in arcadeConsoles || ' ' in it.title }
+        val names = named.associateWith { namesFor(it.title) }
         val known = articles(names.values.flatten())
         val matches = names.mapValuesTo(mutableMapOf()) { (_, tries) -> tries.firstNotNullOfOrNull { known[it] } }
-        val searched = games.filter { matches[it] == null }.associateWith { search(it.title) }
+        val searched = named.filter { matches[it] == null }.associateWith { search(it.title) }
         val found = articles(searched.values.filterNotNull())
         searched.forEach { (game, title) -> matches[game] = title?.let { found[it] } }
 

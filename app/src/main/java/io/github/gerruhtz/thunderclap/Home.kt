@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.SystemClock
@@ -199,6 +200,7 @@ object Home {
 
     /** How long RetroArch gets to either show itself or quit. */
     private const val QUIT_CHECK_MS = 1500L
+    private const val PRESSES_FOR_TEST = 7
     private const val SAVES_DELAY_MS = 2000L
     private const val SAVES_INTERVAL_MS = 30_000L
     private const val SAVES_WAIT_MS = 4000L
@@ -257,7 +259,13 @@ object Home {
     /** What is going on in the background, if anything. */
     var progress by mutableStateOf<String?>(null)
         private set
+    /** The hardware test, for developers. Opens when you press the version in Settings a few times. */
     var debug by mutableStateOf(false)
+    private var versionPresses = 0
+    private val version: String by lazy {
+        val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
+        "${info.versionName} (${info.longVersionCode})"
+    }
 
     /** The account being connected, if any. */
     var account by mutableStateOf<Account?>(null)
@@ -1129,7 +1137,7 @@ object Home {
             accountItem(Account.RetroAchievements),
             proxyItem(),
             accountItem(Account.SteamGridDB),
-            MenuItem("Hardware test") { debug = true },
+            MenuItem("Version $version") { if (++versionPresses % PRESSES_FOR_TEST == 0) debug = true },
         )
     }
 
