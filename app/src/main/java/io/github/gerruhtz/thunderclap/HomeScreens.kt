@@ -162,6 +162,8 @@ private fun Scenery(soft: Boolean) {
 /** Coloured light, for when there is no art. */
 @Composable
 fun Lights(color: Color) {
+    // Pure black has to stay black.
+    if (palette.background == Color.Black) return
     val strength = if (palette.light) 0.35f else 0.5f
     Box(
         Modifier.fillMaxSize().drawBehind {
