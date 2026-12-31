@@ -60,8 +60,9 @@ version yet.
 - Connect to the user's [RomM](https://romm.app) server.
 - Browse the library and download games.
 - Show whether a game on the device came from RomM or was added manually.
-- Free up space: delete a game that RomM has, or upload it to RomM first. Never
-  delete one before checking that RomM has an exact copy.
+- Free up space: delete a game from the device. If RomM doesn't have it, offer to
+  upload it first, together with its saves. Check that RomM has an exact copy
+  before deleting, unless the user chooses to delete without uploading.
 - Sync saves and save states, without ever silently losing progress when two
   devices have changed the same save: then the user chooses. Whatever gets
   replaced on the device can be put back.

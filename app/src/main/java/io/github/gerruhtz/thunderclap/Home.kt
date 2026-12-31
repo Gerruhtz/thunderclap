@@ -306,7 +306,7 @@ object Home {
         achievements = AchievementLibrary(scope, context)
         proxy = OfflineProxy(context)
         jinglesOn = store.jinglesOn()
-        remote = RemoteLibrary(scope, context, Downloader(context, store), Mover(context), ::addDownloaded, ::removeDeleted)
+        remote = RemoteLibrary(scope, context, Downloader(context, store), Mover(context, ::keepSaves), ::addDownloaded, ::removeDeleted)
         loadSources()
         scope.launch { followJingles() }
         hasRoots = store.roots().isNotEmpty()
@@ -693,7 +693,7 @@ object Home {
         )
     }
 
-    /** Frees up space: every game that goes is on RomM. */
+    /** Frees up space. */
     private fun moveItems(game: Game): List<MenuItem> {
         val state = remote.state(game.uri)
         if (state.isActive) return listOf(MenuItem("Cancel (${state?.label})") { remote.cancel(game.uri) })
@@ -705,10 +705,20 @@ object Home {
                 },
             )
             Source.Manual -> listOf(
-                MenuItem("Move to RomM") {
-                    confirm("Upload ${game.title} to RomM and then delete it here?", "Move ($size)") {
-                        withWriteAccess { moveToRomm(game) }
-                    }
+                MenuItem("Delete from this device") {
+                    menuSelection = 0
+                    menu = Menu(
+                        "RomM doesn't have ${game.title}. Upload it before deleting it here?",
+                        listOf(
+                            MenuItem("Upload, then delete ($size)") { withWriteAccess { moveToRomm(game) } },
+                            MenuItem("Delete without uploading") {
+                                confirm("Delete ${game.title} for good? You can't undo this.", "Delete ($size)") {
+                                    withWriteAccess { remote.deleteForGood(game) }
+                                }
+                            },
+                            MenuItem("Cancel") {},
+                        ),
+                    )
                 },
             )
             null -> emptyList()
@@ -744,9 +754,23 @@ object Home {
         )
     }
 
-    private suspend fun removeDeleted(game: Game) {
+    private suspend fun removeDeleted(game: Game, onRomm: Boolean) {
         scan()
-        message = "${game.title} is now only on RomM"
+        message = if (onRomm) "${game.title} is now only on RomM" else "${game.title} is deleted"
+    }
+
+    /** Sends the saves of a game that is about to go, as we only sync those of games that are here. */
+    private suspend fun keepSaves(id: Int, game: Game) {
+        val romm = remote.romm ?: return
+        if (!savesReady) return
+        var differs = false
+        val problem = trySync {
+            val report = saves.sync(romm, mapOf(id to game))
+            differs = report.conflicts.isNotEmpty()
+            ProbeLog.add("Saves before deleting: ${report.uploaded} up, ${report.downloaded} down, ${report.conflicts.size} to choose")
+        }
+        if (differs) throw DownloadRefused("Its save differs from RomM's. Choose one in Settings, Sync saves.")
+        if (problem != null) throw DownloadRefused("$problem, so the game stays here")
     }
 
     /** Shows a new game right away, and gets its artwork. */

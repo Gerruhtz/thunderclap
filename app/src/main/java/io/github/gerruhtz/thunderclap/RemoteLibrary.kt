@@ -82,7 +82,8 @@ class RemoteLibrary(
     private val downloader: Downloader,
     private val mover: Mover,
     private val onDownloaded: suspend (RemoteGame) -> Unit,
-    private val onDeleted: suspend (Game) -> Unit,
+    /** Also gets whether RomM has the game. */
+    private val onDeleted: suspend (Game, Boolean) -> Unit,
 ) {
     var romm by mutableStateOf<Romm?>(null)
         private set
@@ -262,7 +263,15 @@ class RemoteLibrary(
         Transfer(game.uri, game.title, DownloadState.Running(0, game.totalSize, "Checking")) { server ->
             val id = catalog?.get(game.fileKey) ?: throw DownloadRefused("RomM doesn't have this game")
             mover.delete(server, game, id) { show(game.uri, it) }
-            onDeleted(game)
+            onDeleted(game, true)
+        },
+    )
+
+    /** Deletes a game here that RomM doesn't have. */
+    fun deleteForGood(game: Game) = add(
+        Transfer(game.uri, game.title, DownloadState.Busy("Deleting")) {
+            mover.deleteForGood(game)
+            onDeleted(game, false)
         },
     )
 
@@ -270,7 +279,7 @@ class RemoteLibrary(
     fun moveToRomm(game: Game) = add(
         Transfer(game.uri, game.title, DownloadState.Running(0, game.totalSize, "Uploading")) { server ->
             mover.move(server, game) { show(game.uri, it) }
-            onDeleted(game)
+            onDeleted(game, true)
             refreshCatalog(force = true)
         },
     )

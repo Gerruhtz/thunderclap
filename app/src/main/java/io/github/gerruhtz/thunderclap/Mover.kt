@@ -28,8 +28,11 @@ class Chunks(val total: Long) {
     fun size(index: Int): Int = (if (index < count - 1) size else total - size * (count - 1)).toInt()
 }
 
-/** Moves games from this device to RomM. Never deletes one that RomM doesn't have an exact copy of. */
-class Mover(private val context: Context) {
+/**
+ * Moves games from this device to RomM. Only [deleteForGood] deletes one without checking
+ * that RomM has an exact copy. [beforeDelete] gets a game and its number on RomM.
+ */
+class Mover(private val context: Context, private val beforeDelete: suspend (Int, Game) -> Unit) {
     /** One of the files of a game on this device. */
     private class Part(val uri: Uri, val name: String, val size: Long)
 
@@ -37,12 +40,18 @@ class Mover(private val context: Context) {
     suspend fun delete(romm: Romm, game: Game, id: Int, report: (DownloadState) -> Unit) {
         val there = io { romm.has(id, game) }
         if (!there) throw DownloadRefused("RomM no longer has this game, so it stays here")
+        beforeDelete(id, game)
         if (game.related.isNotEmpty()) {
             deleteSetIfSame(romm, parts(game), id, report)
             return
         }
         val sum = open(game).use { checksum(it, game.size, report) }
         deleteIfSame(romm, game, id, sum, report)
+    }
+
+    /** Deletes [game], also when RomM doesn't have it. */
+    suspend fun deleteForGood(game: Game) {
+        if (game.related.isEmpty()) io { delete(Uri.parse(game.uri)) } else deleteSet(parts(game))
     }
 
     /** Uploads [game], waits until RomM has added it, and then deletes it here. */
@@ -57,6 +66,7 @@ class Mover(private val context: Context) {
         val present = io { romm.find(platform, game) }
         val sum = if (present != null) open(game).use { checksum(it, game.size, report) } else upload(romm, platform, game, report)
         val id = present ?: waitUntilAdded(romm, platform, game, report)
+        beforeDelete(id, game)
         deleteIfSame(romm, game, id, sum, report)
     }
 
@@ -83,6 +93,7 @@ class Mover(private val context: Context) {
             // It may have another number now that it is a folder.
             val now = find()
             if (now != null && complete(persist { romm.files(now) })) {
+                beforeDelete(now, game)
                 deleteSetIfSame(romm, parts, now, report)
                 return
             }
@@ -101,11 +112,13 @@ class Mover(private val context: Context) {
                 (file.checksum == sum || io { romm.readFile(id, file) }.use { checksum(it, part.size, report) } == sum)
             if (!same) throw DownloadRefused("RomM's copy is different, so the game stays here")
         }
-        // The sheet goes last, so what is left is still one game if this gets interrupted.
-        io {
-            parts.asReversed().forEach { delete(it.uri) }
-            deleteFolder(parts.first())
-        }
+        deleteSet(parts)
+    }
+
+    /** The sheet goes last, so what is left is still one game if this gets interrupted. */
+    private suspend fun deleteSet(parts: List<Part>) = io {
+        parts.asReversed().forEach { delete(it.uri) }
+        deleteFolder(parts.first())
     }
 
     /** Removes the folder a game had for itself, once it is empty. */
