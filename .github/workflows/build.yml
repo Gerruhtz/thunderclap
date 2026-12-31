@@ -32,9 +32,6 @@ jobs:
           cache: gradle
       - name: Run Gradle
         shell: bash # Turns on pipefail, so tee can't hide a failure.
-        env:
-          SCREENSCRAPER_DEV_ID: ${{ secrets.SCREENSCRAPER_DEV_ID }}
-          SCREENSCRAPER_DEV_PASSWORD: ${{ secrets.SCREENSCRAPER_DEV_PASSWORD }}
         run: ./gradlew --no-daemon --console=plain ${{ matrix.task }} 2>&1 | tee gradle.log
       - name: Annotate errors
         if: failure()

@@ -1,6 +1,8 @@
 package io.github.gerruhtz.thunderclap
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TitlesTest {
@@ -24,10 +26,9 @@ class TitlesTest {
     }
 
     @Test
-    fun `ScreenScraper images prefer the game's region, then the world`() {
-        val media = listOf("jp", "us", "wor", "eu").map { ScreenScraper.Media("ss", it, it) }
-        assertEquals("eu", bestMedia(media, "Example (Europe).zip")?.region)
-        assertEquals("wor", bestMedia(media, "Example.zip")?.region)
-        assertEquals("jp", bestMedia(media.take(1), "Example (USA).zip")?.region)
+    fun `accents and the word version don't make a different game`() {
+        assertTrue(sameTitle("Pokémon Ruby", "Pokemon: Ruby Version"))
+        assertFalse(sameTitle("Super Mario Galaxy 2", "Super Mario Galaxy"))
+        assertFalse(sameTitle("", "(USA)"))
     }
 }

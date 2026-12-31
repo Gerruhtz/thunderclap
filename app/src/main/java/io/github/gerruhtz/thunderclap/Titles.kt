@@ -1,5 +1,7 @@
 package io.github.gerruhtz.thunderclap
 
+import java.text.Normalizer
+
 private val tagPattern = Regex("""\(([^)]*)\)|\[[^\]]*]""")
 
 /** The bare title without tags or release number. By hand, as regexes are slow on Android. */
@@ -13,10 +15,14 @@ fun titleKey(name: String): String = buildString {
             '[' -> name.indexOf(']', i)
             else -> -1
         }
-        if (end > 0) i = end else if (char.isLetterOrDigit()) append(char.lowercaseChar())
+        if (end > 0) i = end else if (char.isLetterOrDigit()) append(plain(char.lowercaseChar()))
         i++
     }
 }
+
+/** "é" and "e" count as the same letter. */
+private fun plain(char: Char): Char =
+    if (char.code < 128) char else Normalizer.normalize(char.toString(), Normalizer.Form.NFD)[0]
 
 /** What is between round brackets, such as the region and version. */
 fun titleTags(name: String): Set<String> =

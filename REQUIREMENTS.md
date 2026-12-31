@@ -40,7 +40,7 @@ version yet.
 - Scrape artwork, including hero art.
 - Must work without a RomM server. When one is connected, its artwork and
   metadata come first and other sources only fill the gaps.
-- Sources, in order: RomM, ScreenScraper (own account), libretro (no account).
+- Sources, in order: RomM, libretro (no account), SteamGridDB (own free key).
 - Optional jingles for the selected game, downloaded from Cocoon Community
   Jingles. Never bundled, as they are not ours to pass on.
 

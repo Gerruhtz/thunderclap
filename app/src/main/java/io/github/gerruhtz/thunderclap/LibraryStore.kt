@@ -87,6 +87,10 @@ class LibraryStore(private val context: Context) {
 
     fun setLayout(layout: Layout) = choices.edit().putString("layout", layout.name).apply()
 
+    fun theme(): Theme = Theme.entries.find { it.name == choices.getString("theme", null) } ?: Theme.Dark
+
+    fun setTheme(theme: Theme) = choices.edit().putString("theme", theme.name).apply()
+
     fun jinglesOn(): Boolean = choices.getBoolean("jingles", false)
 
     fun setJinglesOn(on: Boolean) = choices.edit().putBoolean("jingles", on).apply()
@@ -95,7 +99,7 @@ class LibraryStore(private val context: Context) {
 
     fun setJingle(game: Game, file: String) = choices.edit().putString("jingle:${game.uri}", file).apply()
 
-    /** The two parts of a login: server and token, or username and password. */
+    /** The two parts of a login: server and token, or just a key. */
     fun login(account: Account): Pair<String, String>? {
         val first = accounts.getString("${account.name}.1", null) ?: return null
         return first to accounts.getString("${account.name}.2", null).orEmpty()

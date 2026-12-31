@@ -25,30 +25,29 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 
-enum class Account { RomM, ScreenScraper }
+enum class Account { RomM, SteamGridDB }
 
 /** Where the user connects an account. The only place with a keyboard. */
 @Composable
 fun AccountScreen(account: Account) {
     Box(
-        modifier = Modifier.fillMaxSize().background(Color(0xFF0E1020)).safeDrawingPadding().imePadding(),
+        modifier = Modifier.fillMaxSize().background(palette.background).safeDrawingPadding().imePadding(),
         contentAlignment = Alignment.Center,
     ) {
         Column(
             modifier = Modifier.widthIn(max = 480.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text("Connect ${account.name}", color = Color.White, style = MaterialTheme.typography.headlineSmall)
+            Text("Connect ${account.name}", color = palette.text, style = MaterialTheme.typography.headlineSmall)
             when (account) {
                 Account.RomM -> RommForm()
-                Account.ScreenScraper -> ScreenScraperForm()
+                Account.SteamGridDB -> SteamGridDbForm()
             }
-            Home.message?.let { Text(it, color = Color(0xFFFFD54A)) }
+            Home.message?.let { Text(it, color = palette.accentText) }
         }
     }
 }
@@ -57,10 +56,10 @@ fun AccountScreen(account: Account) {
 private fun RommForm() {
     val pairing = Home.pairing
     if (pairing != null) {
-        Text("On your phone or computer, open", color = Color.White)
-        Text(pairing.page, color = Color.White, style = MaterialTheme.typography.titleMedium)
-        Text("and enter this code:", color = Color.White)
-        Text(pairing.userCode, color = Color(0xFFFFD54A), style = MaterialTheme.typography.displayMedium)
+        Text("On your phone or computer, open", color = palette.text)
+        Text(pairing.page, color = palette.text, style = MaterialTheme.typography.titleMedium)
+        Text("and enter this code:", color = palette.text)
+        Text(pairing.userCode, color = palette.accentText, style = MaterialTheme.typography.displayMedium)
         TextButton(onClick = { Home.back() }) { Text("Cancel") }
         return
     }
@@ -78,26 +77,20 @@ private fun RommForm() {
 }
 
 @Composable
-private fun ScreenScraperForm() {
-    var user by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
+private fun SteamGridDbForm() {
+    var key by remember { mutableStateOf("") }
+    Text("Log in on this page and create a free API key:", color = palette.text)
+    Text("steamgriddb.com/profile/preferences", color = palette.text, style = MaterialTheme.typography.titleMedium)
     OutlinedTextField(
-        value = user,
-        onValueChange = { user = it },
+        value = key,
+        onValueChange = { key = it },
         modifier = Modifier.fillMaxWidth(),
-        label = { Text("Username") },
-        singleLine = true,
-    )
-    OutlinedTextField(
-        value = password,
-        onValueChange = { password = it },
-        modifier = Modifier.fillMaxWidth(),
-        label = { Text("Password") },
+        label = { Text("API key") },
         singleLine = true,
         visualTransformation = PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
     )
-    Buttons(enabled = user.isNotBlank() && password.isNotEmpty()) { Home.connectScreenScraper(user.trim(), password) }
+    Buttons(enabled = key.isNotBlank()) { Home.connectSteamGridDb(key.trim()) }
 }
 
 @Composable

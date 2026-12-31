@@ -2,6 +2,7 @@ package io.github.gerruhtz.thunderclap
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.graphics.Color.TRANSPARENT
 import android.hardware.display.DisplayManager
 import android.os.Bundle
 import android.view.Display
@@ -10,12 +11,12 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -87,7 +88,12 @@ abstract class HomeActivity(private val role: String) : ComponentActivity() {
                 (window.decorView as ViewGroup).descendantFocusability =
                     if (Home.debug || Home.account != null) ViewGroup.FOCUS_AFTER_DESCENDANTS else ViewGroup.FOCUS_BLOCK_DESCENDANTS
             }
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            val light = Home.theme == Theme.Light
+            LaunchedEffect(light) {
+                val bars = if (light) SystemBarStyle.light(TRANSPARENT, TRANSPARENT) else SystemBarStyle.dark(TRANSPARENT)
+                enableEdgeToEdge(bars, bars)
+            }
+            ThunderclapTheme(Home.theme) {
                 when {
                     Home.debug -> ProbeScreen(
                         role = role,

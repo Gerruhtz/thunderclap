@@ -1,10 +1,14 @@
 package io.github.gerruhtz.thunderclap
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
+
+private const val MAX_HERO_BYTES = 500_000
 
 enum class Art { Box, Screen, Hero }
 
@@ -42,7 +46,7 @@ class Artwork(context: Context) {
             val found = sources.any { source ->
                 if (source in failed || !source.covers(game.consoleId)) return@any false
                 try {
-                    source.open(game, art)?.let { save(it, target) } ?: false
+                    source.open(game, art)?.let { save(it, target, art) } ?: false
                 } catch (e: IOException) {
                     failed[source] = e
                     false
@@ -54,10 +58,18 @@ class Artwork(context: Context) {
         return failed
     }
 
-    private fun save(input: InputStream, target: File): Boolean {
+    private fun save(input: InputStream, target: File, art: Art): Boolean {
         val temporary = File(target.path + ".tmp")
         input.use { source -> temporary.outputStream().use { source.copyTo(it) } }
+        if (art == Art.Hero && temporary.length() > MAX_HERO_BYTES) shrink(temporary)
         return temporary.length() > 0 && temporary.renameTo(target)
+    }
+
+    /** Heroes can be several megabytes each, which adds up for a whole library. */
+    private fun shrink(file: File) {
+        val bitmap = BitmapFactory.decodeFile(file.path) ?: return
+        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY, 85, it) }
+        bitmap.recycle()
     }
 
     private fun file(game: Game, art: Art): File {

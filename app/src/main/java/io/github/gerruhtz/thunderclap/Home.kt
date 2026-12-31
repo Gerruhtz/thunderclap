@@ -156,6 +156,9 @@ object Home {
     var layout by mutableStateOf(Layout.BrowseOnTop)
         private set
 
+    var theme by mutableStateOf(Theme.Dark)
+        private set
+
     /** How many home screens are showing on the bottom display. */
     var bottomScreens by mutableIntStateOf(0)
 
@@ -181,6 +184,7 @@ object Home {
         lastPlayed = store.lastPlayed()
         dockKeys = store.dock()
         layout = store.layout()
+        theme = store.theme()
         scope.launch {
             games = withContext(Dispatchers.IO) { store.load() }
             if (hasRoots) rescan(quiet = true)
@@ -386,16 +390,30 @@ object Home {
                     MenuItem("Scan for games") { rescan() },
                     MenuItem("Get missing artwork") { getArtwork(retry = true) },
                     MenuItem("Add ROM folder") { it.pickFolder() },
+                    MenuItem("Theme: ${theme.label}") { openThemeMenu() },
                     MenuItem("Play jingles", checked = jinglesOn) {
                         jinglesOn = !jinglesOn
                         store.setJinglesOn(jinglesOn)
                     },
                     accountItem(Account.RomM),
-                    accountItem(Account.ScreenScraper),
+                    accountItem(Account.SteamGridDB),
                     MenuItem("Hardware test") { debug = true },
                 ),
             )
         }
+    }
+
+    private fun openThemeMenu() {
+        menuSelection = theme.ordinal
+        menu = Menu(
+            "Theme",
+            Theme.entries.map { choice ->
+                MenuItem(choice.label, checked = choice == theme) {
+                    theme = choice
+                    store.setTheme(choice)
+                }
+            },
+        )
     }
 
     private fun gameMenu(game: Game): Menu {
@@ -492,10 +510,9 @@ object Home {
     /** Uses the accounts the user has connected, best source first. */
     private fun loadSources() {
         romm = store.login(Account.RomM)?.let { (server, token) -> Romm(server, token) }
-        val screenScraper = store.login(Account.ScreenScraper)?.let { (user, password) ->
-            ScreenScraper(context, user, password)
-        }
-        sources = listOfNotNull(romm, screenScraper, Libretro())
+        val steamGridDb = store.login(Account.SteamGridDB)?.let { (key, _) -> SteamGridDb(key) }
+        // Libretro has the original boxes, so it goes before SteamGridDB's fan-made covers.
+        sources = listOfNotNull(romm, Libretro(), steamGridDb)
     }
 
     fun connectRomm(address: String) {
@@ -523,9 +540,18 @@ object Home {
         }
     }
 
-    fun connectScreenScraper(user: String, password: String) {
-        finishConnecting(Account.ScreenScraper, user to password)
-        getArtwork(retry = true)
+    fun connectSteamGridDb(key: String) {
+        message = "Connecting…"
+        pairingJob?.cancel()
+        pairingJob = scope.launch {
+            try {
+                withContext(Dispatchers.IO) { SteamGridDb(key).check() }
+                finishConnecting(Account.SteamGridDB, key to "")
+                getArtwork(retry = true)
+            } catch (e: IOException) {
+                message = "Couldn't connect: ${e.message}"
+            }
+        }
     }
 
     private fun finishConnecting(connected: Account, login: Pair<String, String>) {
