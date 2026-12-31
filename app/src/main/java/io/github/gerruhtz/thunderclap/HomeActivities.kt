@@ -37,7 +37,9 @@ class MainActivity : HomeActivity("Main") {
      * remember the home of each screen would keep returning to the wrong one.
      */
     private fun switchToSecondaryHome(displayId: Int) {
-        val home = Intent(this, SecondaryHomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val home = Intent(this, SecondaryHomeActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(EXTRA_NOT_HOME_BUTTON, true)
         startActivity(home, ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle())
         finish()
     }
@@ -60,6 +62,37 @@ class MainActivity : HomeActivity("Main") {
 
 /** Home on any other screen, if the firmware lets us have it. */
 class SecondaryHomeActivity : HomeActivity("Secondary") {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) followHomeButton(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        followHomeButton(intent)
+    }
+
+    /**
+     * The Home button only reaches one screen, often this one while a game runs on
+     * top. Home should leave the game, so we pass it on to the main screen.
+     *
+     * Android also starts us to fill an empty screen, always with a category.
+     * Wayfinder, which handles the button for many Thor users, starts us without one.
+     */
+    private fun followHomeButton(intent: Intent) {
+        val fromButton = intent.categories.isNullOrEmpty() || intent.getBooleanExtra(EXTRA_FROM_HOME_KEY, false)
+        if (!fromButton || intent.getBooleanExtra(EXTRA_NOT_HOME_BUTTON, false)) return
+        if (Home.topShowing) {
+            Home.onHomePressed()
+            return
+        }
+        ProbeLog.add("Home button on the bottom screen, so going home on top too")
+        val home = Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_HOME)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(home, ActivityOptions.makeBasic().setLaunchDisplayId(TOP_DISPLAY).toBundle())
+    }
+
     override fun onStart() {
         super.onStart()
         Home.bottomScreens++
@@ -72,6 +105,10 @@ class SecondaryHomeActivity : HomeActivity("Secondary") {
 }
 
 const val TOP_DISPLAY = Display.DEFAULT_DISPLAY
+
+/** Added by Android when its own Home button handling starts a home screen. */
+private const val EXTRA_FROM_HOME_KEY = "android.intent.extra.FROM_HOME_KEY"
+private const val EXTRA_NOT_HOME_BUTTON = "io.github.gerruhtz.thunderclap.NOT_HOME_BUTTON"
 
 /** A home screen. Also records focus and input for the hardware test. */
 abstract class HomeActivity(private val role: String) : ComponentActivity() {

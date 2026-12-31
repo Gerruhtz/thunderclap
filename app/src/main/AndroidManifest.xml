@@ -41,12 +41,13 @@
         </activity>
 
         <!-- Home for displays other than the main one. Has its own affinity because Android
-             otherwise sees it as a duplicate of the main home, and closes it when hidden. -->
+             otherwise sees it as a duplicate of the main home, and closes it when hidden. Must not be singleTask: Android refuses those as home
+             on a second display and shows its own launcher instead. -->
         <activity
             android:name=".SecondaryHomeActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation"
             android:exported="true"
-            android:launchMode="singleTask"
+            android:launchMode="singleTop"
             android:stateNotNeeded="true"
             android:taskAffinity=".secondary">
             <intent-filter>
