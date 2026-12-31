@@ -9,6 +9,10 @@ version yet.
 - The user decides what the second screen does. Apps that use both screens get
   both; otherwise a second app can run there.
 
+- The physical controls go to the last touched screen, unless the user turns on
+  AYN's focus lock with its Quick Settings tile. Android doesn't let Thunderclap
+  change that setting, only read it.
+
 ## Features
 
 ### ROM discovery and smart folders
@@ -37,22 +41,23 @@ version yet.
 
 ### Offline RetroAchievements proxy
 
-- Built into Thunderclap, so achievements keep working without a connection.
+- Achievements keep working without a connection, using
+  [RAOfflineProxy](https://github.com/misantronic/RAOfflineProxy) as a separate
+  app that Thunderclap controls through its API.
+- Start and stop it, and show queued unlocks, from within Thunderclap.
+- Help the user install it if it's missing.
 - Casual mode only. RetroAchievements has no fully offline mode itself, and the
   existing proxy rejects hardcore unlocks.
-- Never lose a queued unlock. Submit them in order once back online.
 
 Findings (2026-12-31):
 
-- [RAOfflineProxy](https://github.com/misantronic/RAOfflineProxy) already does
-  this on Android. It is GPL-3.0, like Thunderclap, and says RetroAchievements
-  staff approved its technique. We should not assume that covers a new proxy.
+- RAOfflineProxy queues unlocks and submits them once back online. It is GPL-3.0, like Thunderclap, and says RetroAchievements
+  staff approved its technique.
 - It supports RetroArch, Dolphin, PPSSPP, ARMSX2, Flycast, PokeDaisy and more.
   Some emulators accept the proxy address by broadcast. RetroArch and Dolphin
   need their config files edited, which newer Android versions make difficult.
-- PokeDaisy asks RAOfflineProxy's own content provider for the address, so a
-  separate built-in proxy would not work with it without changes there.
-- It has an API that lets other apps start, stop and monitor it.
+- Its API lets other apps start, stop and monitor it, once the user grants
+  permission.
 - Unlock times can be backdated by at most 14 days, according to its docs.
 
 ## Open questions
@@ -64,9 +69,3 @@ Findings (2026-12-31):
 - **RomM:** how are save conflicts resolved, and which emulators' saves and
   states can we reach?
 - **RetroAchievements:** what do we show, and on which screen?
-- **Offline proxy:** control RAOfflineProxy through its API, or build its code
-  into Thunderclap?
-- **Controls:** the Thor sends buttons to the last touched screen unless AYN's
-  focus lock is on. Thunderclap can read that setting, but Android refuses to let
-  it make changes. Is AYN's Quick Settings tile enough, or do we want a helper
-  with `adb`-level access?
