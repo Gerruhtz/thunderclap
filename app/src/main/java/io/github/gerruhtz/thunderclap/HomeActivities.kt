@@ -41,7 +41,17 @@ class MainActivity : HomeActivity("Main") {
 }
 
 /** Home on any other screen, if the firmware lets us have it. */
-class SecondaryHomeActivity : HomeActivity("Secondary")
+class SecondaryHomeActivity : HomeActivity("Secondary") {
+    override fun onStart() {
+        super.onStart()
+        Home.bottomScreens++
+    }
+
+    override fun onStop() {
+        Home.bottomScreens--
+        super.onStop()
+    }
+}
 
 const val TOP_DISPLAY = Display.DEFAULT_DISPLAY
 
@@ -87,7 +97,8 @@ abstract class HomeActivity(private val role: String) : ComponentActivity() {
                         lastInput = lastInput,
                         onLaunch = { app, displayId -> launchOn(app, displayId) },
                     )
-                    this is MainActivity -> BrowseScreen(this)
+                    (this is MainActivity) != Home.browsingOnBottom -> BrowseScreen(this)
+                    this is MainActivity -> PreviewScreen(this)
                     else -> CompanionScreen(this)
                 }
             }

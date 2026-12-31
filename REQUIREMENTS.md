@@ -11,8 +11,9 @@ version yet.
 - The physical controls go to the last touched screen, unless the user turns on
   AYN's focus lock with its Quick Settings tile. Android doesn't let Thunderclap
   change that setting, only read it.
-- The layout follows NeoStation's more than Cocoon's, with our own design and
-  artwork.
+- Two layouts, chosen in Settings: browse on top with a companion screen below
+  (like NeoStation, the default), or browse on the bottom with a large preview on
+  top (like Cocoon). Both have our own design and artwork.
 
 ## Features
 

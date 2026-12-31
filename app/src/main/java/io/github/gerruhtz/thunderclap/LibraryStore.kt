@@ -80,6 +80,11 @@ class LibraryStore(private val context: Context) {
 
     fun setLastPlayed(game: Game) = choices.edit().putString("lastPlayed", game.uri).apply()
 
+    fun layout(): Layout =
+        Layout.entries.find { it.name == choices.getString("layout", null) } ?: Layout.BrowseOnTop
+
+    fun setLayout(layout: Layout) = choices.edit().putString("layout", layout.name).apply()
+
     /** Apps in the bottom screen's dock, in the order they were added. */
     fun dock(): List<String> = choices.getString("dock", null)?.split('\n')?.filter { it.isNotEmpty() }.orEmpty()
 

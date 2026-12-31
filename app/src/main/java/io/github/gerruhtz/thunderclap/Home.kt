@@ -22,6 +22,12 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 
+/** Which screen you browse on. The other one shows the selected game. */
+enum class Layout(val label: String) {
+    BrowseOnTop("Browse on the top screen"),
+    BrowseOnBottom("Browse on the bottom screen"),
+}
+
 sealed interface Page {
     data object Consoles : Page
 
@@ -57,6 +63,10 @@ sealed interface Tile {
         override val key get() = "apps"
     }
 
+    data object Settings : Tile {
+        override val key get() = "settings"
+    }
+
     data object AddFolder : Tile {
         override val key get() = "add"
     }
@@ -83,8 +93,6 @@ class Menu(val title: String, val items: List<MenuItem>)
  */
 @SuppressLint("StaticFieldLeak") // Holds the application context only.
 object Home {
-    const val COLUMNS = 6
-
     /** How far left and right jump in a list of games. */
     private const val LIST_JUMP = 5
     private const val DOWNLOADS_AT_ONCE = 4
@@ -128,6 +136,18 @@ object Home {
     /** Whether the bottom screen shows all apps instead of the selected game. */
     var drawerOpen by mutableStateOf(false)
 
+    var layout by mutableStateOf(Layout.BrowseOnTop)
+        private set
+
+    /** How many home screens are showing on the bottom display. */
+    var bottomScreens by mutableIntStateOf(0)
+
+    /** False while an app has the bottom screen: browsing then moves to the top. */
+    val browsingOnBottom: Boolean get() = layout == Layout.BrowseOnBottom && bottomScreens > 0
+
+    /** The bottom screen is narrower. */
+    val columns: Int get() = if (browsingOnBottom) 4 else 6
+
     /** Whether the top screen shows Thunderclap rather than a game or app. */
     var topShowing = false
 
@@ -139,6 +159,7 @@ object Home {
         hasRoots = store.roots().isNotEmpty()
         lastPlayed = store.lastPlayed()
         dockKeys = store.dock()
+        layout = store.layout()
         scope.launch {
             games = withContext(Dispatchers.IO) { store.load() }
             if (hasRoots) rescan(quiet = true)
@@ -161,6 +182,7 @@ object Home {
                     add(Tile.OfConsole(console, owned.size, owned.first()))
                 }
                 add(Tile.AllApps)
+                add(Tile.Settings)
                 if (!hasRoots) add(Tile.AddFolder)
             }
             is Page.Games -> games.filter { page.console == null || it.consoleId == page.console.id }.map { Tile.OfGame(it) }
@@ -203,8 +225,8 @@ object Home {
             else -> return false
         }
         // Touching the bottom screen sends the controls here while a game may be
-        // running on top. Nobody can see what they would do, so they do nothing.
-        if (activity !is MainActivity && !topShowing) return true
+        // running on top. If you can't see what they would do, they do nothing.
+        if (activity !is MainActivity && !topShowing && !browsingOnBottom) return true
         val isDirection = event.keyCode in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT
         if (event.action == KeyEvent.ACTION_DOWN && (event.repeatCount == 0 || isDirection)) action()
         return true
@@ -217,10 +239,10 @@ object Home {
         }
         val tiles = tiles
         if (tiles.isEmpty()) return
-        val target = if (page is Page.Games) {
+        val target = if (page is Page.Games && !browsingOnBottom) {
             (selection + dy + dx * LIST_JUMP).coerceIn(0, tiles.lastIndex)
         } else {
-            GridLayout(tiles.map { it.span }, COLUMNS).move(selection, dx, dy)
+            GridLayout(tiles.map { it.span }, columns).move(selection, dx, dy)
         }
         if (target != selection) select(target)
     }
@@ -241,6 +263,7 @@ object Home {
                 refreshApps()
                 page = Page.Apps
             }
+            Tile.Settings -> openMenu()
             Tile.AddFolder -> activity.pickFolder()
             null -> Unit
         }
@@ -327,8 +350,13 @@ object Home {
                 ),
             )
             else -> Menu(
-                "Thunderclap",
-                listOf(
+                "Settings",
+                Layout.entries.map { choice ->
+                    MenuItem(choice.label, checked = choice == layout) {
+                        layout = choice
+                        store.setLayout(choice)
+                    }
+                } + listOf(
                     MenuItem("Scan for games") { rescan() },
                     MenuItem("Get missing artwork") { getArtwork(retry = true) },
                     MenuItem("Add ROM folder") { it.pickFolder() },

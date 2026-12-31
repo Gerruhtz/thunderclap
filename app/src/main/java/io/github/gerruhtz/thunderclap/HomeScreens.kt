@@ -70,18 +70,19 @@ private fun Tile.label(): String = when (this) {
     is Tile.OfGame -> game.title
     is Tile.OfApp -> app.label
     Tile.AllApps -> "Apps"
+    Tile.Settings -> "Settings"
     Tile.AddFolder -> "Add ROM folder"
 }
 
 private fun games(count: Int) = if (count == 1) "1 game" else "$count games"
 
-/** The top screen: where you browse. */
+/** Where you browse, on either screen. */
 @Composable
 fun BrowseScreen(activity: HomeActivity) {
     Box(Modifier.fillMaxSize().background(Night)) {
         // Each page gets its own scroll position.
         key(Home.page) {
-            if (Home.page is Page.Games) GamesPage(activity) else TilesPage(activity)
+            if (Home.page is Page.Games && !Home.browsingOnBottom) GamesPage(activity) else TilesPage(activity)
         }
         Home.menu?.let { MenuPanel(activity, it) }
     }
@@ -90,7 +91,12 @@ fun BrowseScreen(activity: HomeActivity) {
 @Composable
 private fun TilesPage(activity: HomeActivity) {
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        TileGrid(activity, Modifier.weight(1f))
+        if (Home.browsingOnBottom && Home.drawerOpen) {
+            AppDrawer(activity, Modifier.weight(1f).padding(20.dp))
+        } else {
+            TileGrid(activity, Modifier.weight(1f))
+        }
+        if (Home.browsingOnBottom) Dock(activity)
         val tile = Home.selected
         val detail = when (tile) {
             is Tile.LastPlayed -> "Last played"
@@ -101,9 +107,12 @@ private fun TilesPage(activity: HomeActivity) {
         val hints = when (tile) {
             is Tile.OfApp -> "A  Top screen     X  Bottom screen     Y  Options     B  Back"
             is Tile.LastPlayed -> "A  Play     Y  Options"
+            is Tile.OfGame -> "A  Play     Y  Options     B  Back"
             else -> "A  Open     Y  Options"
         }
-        Footer(listOfNotNull(tile?.label(), detail).joinToString("  ·  "), hints)
+        // The preview on top already names the selected tile.
+        val title = if (Home.browsingOnBottom) "" else listOfNotNull(tile?.label(), detail).joinToString("  ·  ")
+        Footer(title, hints)
     }
 }
 
@@ -140,7 +149,7 @@ private fun TileGrid(activity: HomeActivity, modifier: Modifier) {
         if (!fits) state.animateScrollToItem(selection)
     }
     LazyVerticalGrid(
-        columns = GridCells.Fixed(Home.COLUMNS),
+        columns = GridCells.Fixed(Home.columns),
         modifier = modifier.fillMaxWidth(),
         state = state,
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
@@ -161,8 +170,10 @@ private fun TileGrid(activity: HomeActivity, modifier: Modifier) {
                         Home.openMenu()
                     },
                     onClick = {
+                        // A first tap on a game only shows it, a second one plays it.
+                        val opens = tile !is Tile.OfGame || index == selection
                         Home.select(index)
-                        Home.activate(activity)
+                        if (opens) Home.activate(activity)
                     },
                 ),
             )
@@ -197,10 +208,12 @@ private fun TileCard(tile: Tile, selected: Boolean, modifier: Modifier) {
                     GameImage(tile.cover, Art.Box, Art.Screen, SMALL, Modifier.fillMaxSize(), alpha = 0.25f)
                     Symbol(tile.console.short)
                 }
+                is Tile.OfGame -> GameImage(tile.game, Art.Box, Art.Screen, SMALL, Modifier.fillMaxSize())
                 is Tile.OfApp -> Image(tile.app.icon, contentDescription = null, modifier = Modifier.size(56.dp))
                 is Tile.AllGames -> Symbol("All")
                 Tile.AddFolder -> Symbol("+")
-                else -> Symbol("Apps")
+                Tile.Settings -> Symbol("Set")
+                Tile.AllApps -> Symbol("Apps")
             }
         }
         Text(
@@ -363,7 +376,38 @@ private suspend fun LazyListState.keepVisible(index: Int) {
     if (visible.isNotEmpty() && !fits) animateScrollToItem((index - 3).coerceAtLeast(0))
 }
 
-/** The bottom screen, while no other app is using it. */
+/** The top screen while browsing on the bottom: a large view of the selection. */
+@Composable
+fun PreviewScreen(activity: HomeActivity) {
+    val tile = Home.selected
+    val game = tile?.game
+    val shown = game ?: (tile as? Tile.OfConsole)?.cover
+    Box(Modifier.fillMaxSize().background(Night)) {
+        if (shown != null) Backdrop(shown)
+        Column(
+            modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
+        ) {
+            if (game != null) {
+                GameDetails(activity, game)
+            } else if (tile != null) {
+                Text(
+                    text = tile.label(),
+                    color = Color.White,
+                    style = MaterialTheme.typography.displayMedium,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                )
+                if (tile is Tile.OfConsole) {
+                    Text(games(tile.count), color = Soft, style = MaterialTheme.typography.titleLarge)
+                }
+            }
+        }
+    }
+}
+
+/** The bottom screen while browsing on top. */
 @Composable
 fun CompanionScreen(activity: HomeActivity) {
     Box(Modifier.fillMaxSize().background(Night)) {
@@ -376,7 +420,7 @@ fun CompanionScreen(activity: HomeActivity) {
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(20.dp)) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 when {
-                    Home.drawerOpen -> AppDrawer(activity)
+                    Home.drawerOpen -> AppDrawer(activity, Modifier.fillMaxSize())
                     game != null && Home.image(game, Art.Screen) != null -> GameImage(
                         game,
                         Art.Screen,
@@ -437,8 +481,8 @@ private fun Dock(activity: HomeActivity) {
 }
 
 @Composable
-private fun AppDrawer(activity: HomeActivity) {
-    Column(Modifier.fillMaxSize()) {
+private fun AppDrawer(activity: HomeActivity, modifier: Modifier) {
+    Column(modifier) {
         Text(
             text = "Tap to open here, hold to add to the dock",
             modifier = Modifier.padding(bottom = 12.dp),
