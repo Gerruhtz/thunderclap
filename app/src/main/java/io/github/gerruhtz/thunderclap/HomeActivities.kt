@@ -1,5 +1,6 @@
 package io.github.gerruhtz.thunderclap
 
+import android.annotation.SuppressLint
 import android.os.Bundle
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -70,6 +71,8 @@ abstract class ProbeActivity(private val role: String) : ComponentActivity() {
         log("window focus = $hasFocus")
     }
 
+    // Lint flags the androidx superclass method, but this is a public platform override.
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             recordInput(KeyEvent.keyCodeToString(event.keyCode))

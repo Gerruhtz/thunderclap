@@ -14,9 +14,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
+  gradle:
+    name: ${{ matrix.task }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [assembleDebug, lintDebug]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -24,8 +29,18 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: gradle
-      - run: ./gradlew --no-daemon --stacktrace assembleDebug lintDebug
+      - name: Run Gradle
+        shell: bash # Turns on pipefail, so tee can't hide a failure.
+        run: ./gradlew --no-daemon --console=plain ${{ matrix.task }} 2>&1 | tee gradle.log
+      - name: Annotate errors
+        if: failure()
+        shell: bash
+        run: |
+          { grep -E '^e: |[Ee]rror: ' gradle.log || true
+            grep -A6 'What went wrong' gradle.log || true
+          } | head -10 | sed 's/^/::error::/'
       - uses: actions/upload-artifact@v7
+        if: matrix.task == 'assembleDebug'
         with:
           name: thunderclap-debug
           path: app/build/outputs/apk/debug/*.apk
