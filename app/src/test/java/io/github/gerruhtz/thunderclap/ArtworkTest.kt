@@ -15,26 +15,26 @@ class ArtworkTest {
     fun `ignores release numbers, group tags and replaced characters`() {
         assertEquals(
             "Pokemon - Black Version (USA)",
-            bestArtName("5585 - Pokemon - Black Version (Group).nds", names),
+            ArtIndex(names).best("5585 - Pokemon - Black Version (Group).nds"),
         )
     }
 
     @Test
     fun `prefers the matching region`() {
-        assertEquals(names[1], bestArtName("Mario & Luigi - Bowser's Inside Story (USA) (Rev 1).nds", names))
-        assertEquals(names[0], bestArtName("Mario & Luigi - Bowser's Inside Story (Europe).nds", names))
+        assertEquals(names[1], ArtIndex(names).best("Mario & Luigi - Bowser's Inside Story (USA) (Rev 1).nds"))
+        assertEquals(names[0], ArtIndex(names).best("Mario & Luigi - Bowser's Inside Story (Europe).nds"))
     }
 
     @Test
     fun `prefers the plain release over special editions`() {
         val editions = listOf("Contra III (USA) (Virtual Console)", "Contra III (USA)", "Contra III (World)")
-        assertEquals("Contra III (USA)", bestArtName("Contra III (USA) (Rev 1).zip", editions))
+        assertEquals("Contra III (USA)", ArtIndex(editions).best("Contra III (USA) (Rev 1).zip"))
     }
 
     @Test
     fun `never settles for a different game`() {
-        assertNull(bestArtName("Pokemon - White Version (USA).nds", names))
-        assertNull(bestArtName("(USA).nds", names))
+        assertNull(ArtIndex(names).best("Pokemon - White Version (USA).nds"))
+        assertNull(ArtIndex(names).best("(USA).nds"))
     }
 
     @Test

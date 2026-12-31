@@ -19,7 +19,7 @@ enum class Art(val folder: String) {
  */
 class Artwork(context: Context) {
     private val directory = File(context.filesDir, "art").apply { mkdirs() }
-    private val indexes = mutableMapOf<String, List<String>>()
+    private val indexes = mutableMapOf<String, ArtIndex>()
 
     fun find(game: Game, art: Art): File? = file(game, art).takeIf { it.length() > 0 }
 
@@ -37,7 +37,7 @@ class Artwork(context: Context) {
             if (target.length() > 0) continue
             val name = safeArtName(game.fileName.substringBeforeLast('.'))
             val found = download(system, art, name, target) ||
-                bestArtName(game.fileName, index(system, art))?.let { download(system, art, it, target) } == true
+                index(system, art).best(game.fileName)?.let { download(system, art, it, target) } == true
             if (!found) target.writeBytes(ByteArray(0))
         }
     }
@@ -47,10 +47,10 @@ class Artwork(context: Context) {
         return File(directory, hash.joinToString("") { "%02x".format(it) } + "-${art.name.lowercase()}.png")
     }
 
-    private fun index(system: String, art: Art): List<String> = synchronized(indexes) {
+    private fun index(system: String, art: Art): ArtIndex = synchronized(indexes) {
         indexes.getOrPut("$system/${art.folder}") {
             val page = open("${encode(system)}/${art.folder}/")?.use { it.readBytes().decodeToString() }.orEmpty()
-            links.findAll(page).map { Uri.decode(it.groupValues[1].replace("&amp;", "&")) }.toList()
+            ArtIndex(links.findAll(page).map { Uri.decode(it.groupValues[1].replace("&amp;", "&")) }.toList())
         }
     }
 
@@ -87,22 +87,37 @@ class Artwork(context: Context) {
 /** Libretro replaces characters that some file systems don't allow. */
 fun safeArtName(name: String): String = name.replace(Regex("""[&*/:`<>?\\|"]"""), "_")
 
-/** The name for the same game, preferring the one with the most matching and fewest other tags. */
-fun bestArtName(fileName: String, names: List<String>): String? {
-    val wanted = artKey(fileName.substringBeforeLast('.'))
-    if (wanted.isEmpty()) return null
-    val tags = artTags(fileName)
-    return names.filter { artKey(it) == wanted }
-        .maxWithOrNull(compareBy({ (artTags(it) intersect tags).size }, { -(artTags(it) - tags).size }))
+/** Finds artwork by game title. Systems have thousands of names, so they are sorted out only once. */
+class ArtIndex(names: List<String>) {
+    private val byKey = names.groupBy { artKey(it) }
+
+    /** The name for the same game, preferring the one with the most matching and fewest other tags. */
+    fun best(fileName: String): String? {
+        val wanted = artKey(fileName.substringBeforeLast('.'))
+        if (wanted.isEmpty()) return null
+        val tags = artTags(fileName)
+        return byKey[wanted]
+            ?.maxWithOrNull(compareBy({ (artTags(it) intersect tags).size }, { -(artTags(it) - tags).size }))
+    }
 }
 
 private val tagPattern = Regex("""\(([^)]*)\)|\[[^\]]*]""")
 
-private fun artKey(name: String): String = name
-    .replace(tagPattern, "")
-    .replace(Regex("""^\d{4} - """), "")
-    .lowercase()
-    .filter { it.isLetterOrDigit() }
+/** The bare title without tags or release number. By hand, as regexes are slow on Android. */
+private fun artKey(name: String): String = buildString {
+    val numbered = name.length > 7 && name.startsWith(" - ", 4) && (0..3).all { name[it].isDigit() }
+    var i = if (numbered) 7 else 0
+    while (i < name.length) {
+        val char = name[i]
+        val end = when (char) {
+            '(' -> name.indexOf(')', i)
+            '[' -> name.indexOf(']', i)
+            else -> -1
+        }
+        if (end > 0) i = end else if (char.isLetterOrDigit()) append(char.lowercaseChar())
+        i++
+    }
+}
 
 private fun artTags(name: String): Set<String> =
     tagPattern.findAll(name).flatMap { it.groupValues[1].split(',') }
