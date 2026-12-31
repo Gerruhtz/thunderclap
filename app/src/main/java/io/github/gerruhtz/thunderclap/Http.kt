@@ -5,6 +5,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.UUID
 
 class HttpException(val status: Int, val body: String) : IOException("Server answered $status")
 
@@ -39,6 +40,22 @@ fun httpPost(url: String, json: String, token: String? = null, headers: Map<Stri
     headers.forEach(::setRequestProperty)
     outputStream.use { it.write(json.toByteArray()) }
 }.use { it.readBytes().decodeToString() }
+
+/** Sends one file the way a web form does. */
+fun httpUpload(url: String, token: String, field: String, fileName: String, bytes: ByteArray): String {
+    val boundary = "thunderclap-${UUID.randomUUID()}"
+    val name = fileName.replace("\"", "%22")
+    val head = "--$boundary\r\nContent-Disposition: form-data; name=\"$field\"; filename=\"$name\"\r\n" +
+        "Content-Type: application/octet-stream\r\n\r\n"
+    val body = head.toByteArray() + bytes + "\r\n--$boundary--\r\n".toByteArray()
+    return request(url, token) {
+        requestMethod = "POST"
+        doOutput = true
+        setFixedLengthStreamingMode(body.size)
+        setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+        outputStream.use { it.write(body) }
+    }.use { it.readBytes().decodeToString() }
+}
 
 /** Waits long for an answer when [patient], for work that takes the server a while. */
 fun httpSend(method: String, url: String, token: String, bytes: ByteArray, headers: Map<String, String>, patient: Boolean = false) {

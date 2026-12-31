@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.SystemClock
+import android.text.format.DateUtils
 import android.text.format.Formatter
 import android.view.KeyEvent
 import androidx.compose.runtime.derivedStateOf
@@ -27,6 +28,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
 
@@ -160,6 +162,9 @@ object Home {
 
     /** How long RetroArch gets to either show itself or quit. */
     private const val QUIT_CHECK_MS = 1500L
+    private const val SAVES_DELAY_MS = 2000L
+    private const val SAVES_INTERVAL_MS = 30_000L
+    private const val SAVES_WAIT_MS = 4000L
 
     private val scope = MainScope()
     private lateinit var context: Context
@@ -250,12 +255,27 @@ object Home {
         get() = store.hadBottomScreen()
         set(value) = store.setHadBottomScreen(value)
 
+    private lateinit var saves: SaveSync
+    private var savesJob: Job? = null
+    private var savesChecked = 0L
+    private var conflicts by mutableStateOf(emptyList<SaveConflict>())
+
+    /** Whether the folder the user is choosing is for saves. */
+    private var pickingSaves = false
+    private var starting: Job? = null
+
+    fun onTopShown() {
+        topShowing = true
+        syncSaves(quiet = true)
+    }
+
     fun start(applicationContext: Context) {
         if (::context.isInitialized) return
         context = applicationContext
         store = LibraryStore(context)
         artwork = Artwork(context)
         jingles = Jingles(context)
+        saves = SaveSync(context, store)
         jinglesOn = store.jinglesOn()
         remote = RemoteLibrary(scope, context, Downloader(context, store), Mover(context), ::addDownloaded, ::removeDeleted)
         loadSources()
@@ -610,7 +630,7 @@ object Home {
     }
 
     private fun moveToRomm(game: Game) {
-        if (store.canUpload()) {
+        if (RommAccess.Upload in store.rommAccess()) {
             remote.moveToRomm(game)
             return
         }
@@ -622,7 +642,7 @@ object Home {
                 MenuItem("Ask RomM") {
                     waitingForApproval = game
                     account = Account.RomM
-                    connectRomm(server, upload = true)
+                    connectRomm(server, RommAccess.Upload)
                 },
                 MenuItem("Cancel") {},
             ),
@@ -647,7 +667,156 @@ object Home {
         }
     }
 
+    private val savesReady: Boolean
+        get() = store.savesOn() && RommAccess.Saves in store.rommAccess() && remote.romm != null
+
+    /** Keeps saves the same as on RomM. When [quiet], only problems the user must solve are shown. */
+    private fun syncSaves(quiet: Boolean) {
+        val romm = remote.romm ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (!savesReady || savesJob?.isActive == true || (quiet && savesChecked > 0 && now - savesChecked < SAVES_INTERVAL_MS)) return
+        val known = games.mapNotNull { game -> remote.idOf(game)?.let { it to game } }.toMap()
+        if (known.isEmpty()) return
+        savesChecked = now
+        if (!quiet) message = "Syncing saves…"
+        savesJob = scope.launch {
+            // The emulator may still be writing.
+            if (quiet) delay(SAVES_DELAY_MS)
+            val problem = trySync {
+                val report = saves.sync(romm, known)
+                conflicts = report.conflicts
+                ProbeLog.add("Saves: ${report.uploaded} up, ${report.downloaded} down, ${report.conflicts.size} to choose")
+                if (!quiet) message = "Saves synced: ${report.uploaded} sent, ${report.downloaded} received"
+                if (conflicts.isNotEmpty()) message = "${conflicts.size} saves differ from RomM. Choose in Settings, Sync saves."
+            }
+            if (problem != null && !quiet) message = problem
+        }
+    }
+
+    /** What went wrong, or null. */
+    private suspend fun trySync(block: suspend () -> Unit): String? = try {
+        block()
+        null
+    } catch (e: IOException) {
+        ProbeLog.add("Saves not synced: ${e.message}")
+        "Couldn't sync saves: ${if (e is HttpException) e.message else "no connection to RomM"}"
+    } catch (e: SecurityException) {
+        ProbeLog.add("Saves not synced: ${e.message}")
+        "Couldn't sync saves: choose the save folder again"
+    } catch (e: IllegalArgumentException) {
+        // What Android's file access throws when a file has just disappeared.
+        ProbeLog.add("Saves not synced: ${e.message}")
+        "Couldn't sync saves: a file disappeared"
+    }
+
+    /** Gets the newest save of [game] first, if RomM answers soon. */
     private fun play(activity: HomeActivity, game: Game) {
+        if (starting?.isActive == true) return
+        val romm = remote.romm
+        val id = remote.idOf(game)
+        if (!savesReady || romm == null || id == null) {
+            launch(activity, game)
+            return
+        }
+        message = "Checking your save…"
+        starting = scope.launch {
+            var report: SyncReport? = null
+            val job = scope.launch { trySync { report = saves.sync(romm, mapOf(id to game)) } }
+            withTimeoutOrNull(SAVES_WAIT_MS) { job.join() }
+            job.cancel()
+            message = null
+            val conflict = report?.conflicts?.firstOrNull()
+            if (conflict == null) launch(activity, game) else askWhichSave(conflict) { launch(it, game) }
+        }
+    }
+
+    private fun askWhichSave(conflict: SaveConflict, then: (HomeActivity) -> Unit) {
+        fun date(time: Long) = DateUtils.formatDateTime(
+            context,
+            time,
+            DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_ALL,
+        )
+        fun choice(label: String, keepLocal: Boolean) = MenuItem(label) { activity ->
+            val romm = remote.romm ?: return@MenuItem
+            scope.launch {
+                val problem = trySync {
+                    saves.resolve(romm, conflict, keepLocal)
+                    conflicts = conflicts.filter { it.key != conflict.key }
+                }
+                if (problem != null) message = problem else then(activity)
+            }
+        }
+        val what = if (conflict.key.kind == SaveKind.State) "save state" else "save"
+        menuSelection = 0
+        menu = Menu(
+            "The $what of ${conflict.game.title} changed both here and on RomM. Which one do you want?",
+            listOf(
+                choice("This device's, from ${date(conflict.local.modified)}", keepLocal = true),
+                choice("RomM's, from ${date(conflict.remote.modified)}", keepLocal = false),
+                MenuItem("Decide later", run = then),
+            ),
+        )
+    }
+
+    private fun openSavesMenu() {
+        val (server, _) = store.login(Account.RomM) ?: return
+        menuSelection = 0
+        if (RommAccess.Saves !in store.rommAccess()) {
+            menu = Menu(
+                "RomM doesn't let Thunderclap at your saves yet. Ask it?",
+                listOf(
+                    MenuItem("Ask RomM") {
+                        account = Account.RomM
+                        connectRomm(server, RommAccess.Saves)
+                    },
+                    MenuItem("Cancel") {},
+                ),
+            )
+            return
+        }
+        val folders = store.saveFolders()
+        val add = MenuItem(if (folders.isEmpty()) "Choose folder" else "Add a folder with saves") {
+            pickingSaves = true
+            it.pickFolder()
+        }
+        if (folders.isEmpty()) {
+            menu = Menu("Choose the RetroArch folder, or another folder with saves", listOf(add, MenuItem("Cancel") {}))
+            return
+        }
+        menu = Menu(
+            "Saves",
+            conflicts.map { MenuItem("Choose for ${it.game.title}") { _ -> askWhichSave(it) {} } } + listOf(
+                MenuItem("Sync now") { syncSaves(quiet = false) },
+                MenuItem("Sync by itself", checked = store.savesOn()) {
+                    store.setSavesOn(!store.savesOn())
+                    accountChanges++
+                    syncSaves(quiet = true)
+                },
+                add,
+            ) + folders.map { folder ->
+                MenuItem("Stop syncing ${folder.name}") {
+                    store.removeSaveFolder(folder)
+                    accountChanges++
+                }
+            },
+        )
+    }
+
+    private fun saveItems(game: Game): List<MenuItem> {
+        val id = remote.idOf(game) ?: return emptyList()
+        if (!savesReady) return emptyList()
+        return saves.backups(id).map { key ->
+            val what = if (key.kind == SaveKind.State) "save state" else "save"
+            MenuItem("Put back the previous $what") {
+                scope.launch { message = trySync { saves.restore(key, game) } ?: "The previous $what is back" }
+            }
+        }
+    }
+
+    private fun launch(activity: HomeActivity, game: Game) {
+        // From here on the emulator owns its saves.
+        savesJob?.cancel()
+        savesChecked = 0
         val emulator = store.emulatorFor(game)
         if (emulator == null) {
             message = "No installed emulator for ${consoleById(game.consoleId)?.name}"
@@ -736,6 +905,8 @@ object Home {
             MenuItem("Add ROM folder") { it.pickFolder() },
             MenuItem("Get missing artwork") { getArtwork(retry = true) },
             accountItem(Account.RomM),
+        ) + listOfNotNull(
+            if (remote.romm == null) null else MenuItem("Sync saves with RomM", checked = savesReady && store.saveFolders().isNotEmpty()) { openSavesMenu() },
             accountItem(Account.SteamGridDB),
             MenuItem("Hardware test") { debug = true },
         )
@@ -760,7 +931,7 @@ object Home {
         val installed = installedEmulators(context, game.consoleId)
         return Menu(
             game.title,
-            listOf(MenuItem("Play") { play(it, game) }) + moveItems(game) + jingleItems(game) +
+            listOf(MenuItem("Play") { play(it, game) }) + moveItems(game) + saveItems(game) + jingleItems(game) +
                 installed.map { emulator ->
                     MenuItem("This game: ${emulator.name}", emulator == current) {
                         store.chooseForGame(game, emulator)
@@ -779,9 +950,21 @@ object Home {
     /** The user closed the folder picker, so forget the download that needed it. */
     fun onNoFolder() {
         waitingForFolder = null
+        pickingSaves = false
     }
 
     fun addRoot(uri: Uri) {
+        if (pickingSaves) {
+            pickingSaves = false
+            if (store.addSaveFolder(uri)) {
+                store.setSavesOn(true)
+                accountChanges++
+                syncSaves(quiet = false)
+            } else {
+                message = "Can't use that folder for saves"
+            }
+            return
+        }
         store.addRoot(uri)
         hasRoots = true
         rescan()
@@ -810,6 +993,7 @@ object Home {
             }
             if (canDownload()) getArtwork(retry = false)
             remote.refreshCatalog(force = !quiet)
+            syncSaves(quiet = true)
         }
     }
 
@@ -870,12 +1054,13 @@ object Home {
         if (page.tab == Tab.RomM) page = Page.Consoles
     }
 
-    fun connectRomm(address: String, upload: Boolean = false) {
+    /** Asks for [extra] on top of what we may do already. */
+    fun connectRomm(address: String, extra: RommAccess? = null) {
         message = "Connecting…"
         pairingJob?.cancel()
         pairingJob = scope.launch {
             try {
-                val started = withContext(Dispatchers.IO) { Romm.pair(address, store.deviceId(), upload) }
+                val started = withContext(Dispatchers.IO) { Romm.pair(address, store.deviceId(), store.rommAccess() + setOfNotNull(extra)) }
                 pairing = started
                 message = null
                 var login: RommLogin? = null
@@ -883,10 +1068,12 @@ object Home {
                     delay(started.interval * 1000L)
                     login = withContext(Dispatchers.IO) { Romm.login(started) }
                 }
-                store.setCanUpload(login.canUpload)
+                store.setRommAccess(login.access)
                 finishConnecting(Account.RomM, started.server to login.token)
-                if (upload) {
-                    waitingForApproval?.let { if (login.canUpload) remote.moveToRomm(it) else message = "RomM didn't allow uploads" }
+                if (extra != null && extra !in login.access) message = "RomM didn't allow it"
+                if (extra != null) {
+                    if (extra == RommAccess.Saves && extra in login.access) openSavesMenu()
+                    waitingForApproval?.let { if (RommAccess.Upload in login.access) remote.moveToRomm(it) }
                     waitingForApproval = null
                     return@launch
                 }
@@ -929,7 +1116,11 @@ object Home {
     } else {
         MenuItem("Disconnect ${kind.name}", checked = true) {
             store.setLogin(kind, null)
-            if (kind == Account.RomM) store.setCanUpload(false)
+            if (kind == Account.RomM) {
+                store.setRommAccess(emptySet())
+                conflicts = emptyList()
+                scope.launch { saves.forget() }
+            }
             loadSources()
         }
     }

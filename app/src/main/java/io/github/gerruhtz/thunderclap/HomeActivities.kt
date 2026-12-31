@@ -74,7 +74,7 @@ class MainActivity : HomeActivity("Main") {
 
     override fun onResume() {
         super.onResume()
-        if (!isFinishing) Home.topShowing = true
+        if (!isFinishing) Home.onTopShown()
     }
 
     override fun onPause() {

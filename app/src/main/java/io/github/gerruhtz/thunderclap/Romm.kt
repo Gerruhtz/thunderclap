@@ -6,11 +6,25 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
 import java.io.InputStream
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
 
 /** A code the user enters on their RomM server to let us in, so we never see their password. */
 class RommPairing(val server: String, val userCode: String, val deviceCode: String, val page: String, val interval: Int)
 
-class RommLogin(val token: String, val canUpload: Boolean)
+class RommLogin(val token: String, val access: Set<RommAccess>)
+
+/** What we only ask for when the user wants it. [key] is how we store it. */
+enum class RommAccess(val key: String, val scopes: List<String>) {
+    /** A new file is only a game after a scan, which is a task. */
+    Upload("upload", listOf("roms.write", "tasks.run")),
+    Saves("saves", listOf("assets.read", "assets.write")),
+}
+
+/** Uploading to a slot adds a version, where RomM otherwise replaces the save. */
+private const val SAVE_SLOT = "autosave"
 
 private const val PAGE_SIZE = 500
 private const val SEARCH_LIMIT = 200
@@ -139,6 +153,56 @@ class Romm(private val server: String, private val token: String) : ArtSource {
         return status == null || status in listOf("finished", "failed", "stopped", "canceled")
     }
 
+    /** Every version of every save of these games that Thunderclap uploaded, and all states. */
+    fun saves(roms: List<Int>): List<RemoteSave> {
+        val query = roms.joinToString("&") { "rom_ids=$it" }
+        val saves = array("$server/api/saves?slot=$SAVE_SLOT&$query").mapNotNull { json ->
+            save(json) { "." + json.getString("file_extension").trimStart('.').lowercase() }
+        }
+        val states = array("$server/api/states?$query").mapNotNull { json ->
+            save(json) { splitSaveName(json.getString("file_name"))?.second }
+        }
+        return saves + states
+    }
+
+    private fun save(json: JSONObject, suffix: () -> String?): RemoteSave? = parse {
+        if (json.optBoolean("missing_from_fs")) return@parse null
+        val key = SaveKey(json.getInt("rom_id"), json.text("emulator") ?: return@parse null, suffix() ?: return@parse null)
+        val modified = json.getString("updated_at")
+        RemoteSave(
+            id = json.getInt("id"),
+            key = key,
+            version = json.text("content_hash") ?: "${json.getInt("id")}@$modified",
+            size = json.getLong("file_size_bytes"),
+            modified = time(modified),
+        )
+    }
+
+    /** RomM's times are in UTC, whether they say so or not. */
+    private fun time(text: String): Long = try {
+        DateTimeFormatter.ISO_DATE_TIME.withZone(ZoneOffset.UTC).parse(text, Instant::from).toEpochMilli()
+    } catch (e: DateTimeParseException) {
+        throw IOException("Unexpected date from the server", e)
+    }
+
+    fun uploadSave(key: SaveKey, fileName: String, bytes: ByteArray): RemoteSave {
+        val isSave = key.kind == SaveKind.Save
+        val query = "rom_id=${key.rom}&emulator=${Uri.encode(key.emulator)}" + if (isSave) "&slot=$SAVE_SLOT" else ""
+        val path = if (isSave) "saves" else "states"
+        val answer = httpUpload("$server/api/$path?$query", token, if (isSave) "saveFile" else "stateFile", fileName, bytes)
+        return parse { save(JSONObject(answer)) { key.suffix } } ?: throw IOException("RomM lost the save")
+    }
+
+    fun readSave(save: RemoteSave): ByteArray {
+        val path = if (save.key.kind == SaveKind.Save) "saves" else "states"
+        return httpGet("$server/api/$path/${save.id}/content", token)?.use { it.readBytes() }
+            ?: throw IOException("RomM lost the save")
+    }
+
+    private fun array(url: String): List<JSONObject> = parse {
+        JSONArray(httpGet(url, token)?.use { it.readBytes().decodeToString() } ?: throw IOException("No answer")).objects()
+    }
+
     private fun isThere(json: JSONObject) = !json.optBoolean("missing_from_fs") && json.optBoolean("has_file_on_disk", true)
 
     private fun remoteGame(json: JSONObject, console: Console): RemoteGame {
@@ -207,11 +271,8 @@ class Romm(private val server: String, private val token: String) : ArtSource {
     companion object {
         private val READ = listOf("roms.read", "platforms.read")
 
-        /** A new file is only a game after a scan, which is a task. */
-        private val UPLOAD = listOf("roms.write", "tasks.run")
-
-        /** Starts pairing. The user approves it in their browser. Only asks to [upload] when needed. */
-        fun pair(address: String, deviceId: String, upload: Boolean): RommPairing {
+        /** Starts pairing. The user approves it in their browser. Asks for [access] on top of reading. */
+        fun pair(address: String, deviceId: String, access: Set<RommAccess>): RommPairing {
             val server = serverUrl(address)
             val answer = httpPost(
                 "$server/api/auth/device/init",
@@ -220,7 +281,7 @@ class Romm(private val server: String, private val token: String) : ArtSource {
                     .put("name", "Thunderclap")
                     .put("client", "thunderclap")
                     .put("platform", "android")
-                    .put("requested_scopes", JSONArray(if (upload) READ + UPLOAD else READ))
+                    .put("requested_scopes", JSONArray(READ + access.flatMap { it.scopes }))
                     .toString(),
             )
             return parse {
@@ -244,7 +305,7 @@ class Romm(private val server: String, private val token: String) : ArtSource {
                 val json = JSONObject(answer)
                 val scopes = json.optJSONArray("scopes") ?: JSONArray()
                 val allowed = List(scopes.length()) { scopes.getString(it) }
-                RommLogin(json.getString("access_token"), canUpload = allowed.containsAll(UPLOAD))
+                RommLogin(json.getString("access_token"), RommAccess.entries.filter { allowed.containsAll(it.scopes) }.toSet())
             }
         } catch (e: HttpException) {
             val waiting = "authorization_pending" in e.body || "slow_down" in e.body || e.status == 429

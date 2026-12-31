@@ -544,6 +544,8 @@ private fun Backdrop(game: Game, soft: Boolean) {
         GameImage(game, Art.Box, Art.Screen, SMALL, Modifier.fillMaxSize().blur(28.dp), alpha = 0.7f)
     }
     Box(Modifier.fillMaxSize().background(palette.background.copy(alpha = palette.veil)))
+    // Most text is near the bottom.
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.4f to Color.Transparent, 1f to palette.background.copy(alpha = 0.85f))))
 }
 
 @Composable

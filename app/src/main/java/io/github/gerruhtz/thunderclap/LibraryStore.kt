@@ -20,7 +20,7 @@ class LibraryStore(private val context: Context) {
     /** ROM folders we still have access to. Android keeps this list for us. */
     fun roots(): List<Uri> = context.contentResolver.persistedUriPermissions
         .filter { it.isReadPermission && DocumentsContract.isTreeUri(it.uri) }
-        .map { it.uri }
+        .map { it.uri } - saveUris()
 
     fun addRoot(uri: Uri) {
         val read = Intent.FLAG_GRANT_READ_URI_PERMISSION
@@ -32,9 +32,47 @@ class LibraryStore(private val context: Context) {
         }
     }
 
+    private fun saveUris(): Set<Uri> =
+        choices.getStringSet("saveFolders", null).orEmpty().map(Uri::parse).toSet()
+
+    /** Folders with saves that we still have access to. */
+    fun saveFolders(): List<Node> {
+        val held = context.contentResolver.persistedUriPermissions.filter { it.isWritePermission }.map { it.uri }.toSet()
+        return saveUris().filter { it in held }.map(::rootNode)
+    }
+
+    /** False when we may not write there, or when it is a ROM folder already. */
+    fun addSaveFolder(uri: Uri): Boolean {
+        if (uri in roots()) return false
+        try {
+            context.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
+        } catch (e: SecurityException) {
+            ProbeLog.add("Save folder is read-only: ${e.message}")
+            return false
+        }
+        choices.edit().putStringSet("saveFolders", (saveUris() + uri).map { it.toString() }.toSet()).apply()
+        return true
+    }
+
+    fun removeSaveFolder(folder: Node) {
+        val uri = saveUris().find { rootNode(it).uri == folder.uri } ?: return
+        choices.edit().putStringSet("saveFolders", (saveUris() - uri).map { it.toString() }.toSet()).apply()
+        context.contentResolver.releasePersistableUriPermission(
+            uri,
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+        )
+    }
+
+    fun savesOn(): Boolean = choices.getBoolean("syncSaves", false)
+
+    fun setSavesOn(on: Boolean) = choices.edit().putBoolean("syncSaves", on).apply()
+
     private fun writableUris(): List<Uri> = context.contentResolver.persistedUriPermissions
         .filter { it.isReadPermission && it.isWritePermission && DocumentsContract.isTreeUri(it.uri) }
-        .map { it.uri }
+        .map { it.uri } - saveUris()
 
     /** Early versions only asked to read ROM folders, so there may be none. */
     fun canSave(): Boolean = writableUris().isNotEmpty()
@@ -140,10 +178,13 @@ class LibraryStore(private val context: Context) {
         .putString("${account.name}.2", login?.second)
         .apply()
 
-    /** Whether RomM's owner let us add games. */
-    fun canUpload(): Boolean = accounts.getBoolean("upload", false)
+    /** What RomM's owner lets us do, besides looking and downloading. */
+    fun rommAccess(): Set<RommAccess> = RommAccess.entries.filter { accounts.getBoolean(it.key, false) }.toSet()
 
-    fun setCanUpload(allowed: Boolean) = accounts.edit().putBoolean("upload", allowed).apply()
+    fun setRommAccess(access: Set<RommAccess>) = accounts.edit().run {
+        RommAccess.entries.forEach { putBoolean(it.key, it in access) }
+        apply()
+    }
 
     /** Lets a RomM server recognize this installation. */
     fun deviceId(): String = accounts.getString("device", null)
@@ -161,7 +202,7 @@ class LibraryStore(private val context: Context) {
     }
 
     private fun list(tree: Uri, folderId: String): List<Node> {
-        val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE)
+        val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED)
         val uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, folderId)
         val nodes = mutableListOf<Node>()
         context.contentResolver.query(uri, columns, null, null, null)?.use { cursor ->
@@ -172,6 +213,7 @@ class LibraryStore(private val context: Context) {
                     uri = DocumentsContract.buildDocumentUriUsingTree(tree, id).toString(),
                     isFolder = cursor.getString(2) == Document.MIME_TYPE_DIR,
                     size = cursor.getLong(3),
+                    modified = cursor.getLong(4),
                 ) { list(tree, id) }
             }
         }

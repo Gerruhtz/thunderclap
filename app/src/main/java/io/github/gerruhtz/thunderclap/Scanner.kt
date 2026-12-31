@@ -6,6 +6,7 @@ class Node(
     val uri: String,
     val isFolder: Boolean,
     val size: Long = 0,
+    val modified: Long = 0,
     private val list: () -> List<Node> = { emptyList() },
 ) {
     val children: List<Node> by lazy(list)

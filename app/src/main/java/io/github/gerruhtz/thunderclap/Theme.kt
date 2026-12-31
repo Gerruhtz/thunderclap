@@ -48,6 +48,11 @@ val palette: Palette @Composable get() = LocalPalette.current
 @Composable
 fun ThunderclapTheme(theme: Theme, content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalPalette provides palettes.getValue(theme)) {
-        MaterialTheme(if (theme == Theme.Light) lightColorScheme() else darkColorScheme(), content = content)
+        val colors = if (theme == Theme.Light) {
+            lightColorScheme(primary = palette.accentText)
+        } else {
+            darkColorScheme(primary = Lightning, onPrimary = OnLightning)
+        }
+        MaterialTheme(colors, content = content)
     }
 }

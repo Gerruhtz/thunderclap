@@ -63,6 +63,12 @@ private fun retroArch(core: String, coreName: String, vararg consoles: String) =
         }
     }
 
+/** The consoles of each RetroArch core, by the name of its folder for saves. */
+val retroArchCores: Map<String, Set<String>> by lazy {
+    emulators.filter { it.id.startsWith("retroarch-") }
+        .associate { it.name.substringAfter('(').substringBeforeLast(')') to it.consoles }
+}
+
 /** For each console, the first installed one is the default. */
 val emulators = listOf(
     Emulator("melonds", "melonDS", listOf("me.magnum.melonds"), setOf("nds")) { pkg, file ->

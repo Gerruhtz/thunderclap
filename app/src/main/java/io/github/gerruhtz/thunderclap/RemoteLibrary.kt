@@ -210,6 +210,9 @@ class RemoteLibrary(
     /** Whether RomM has this very file. Null when we don't know. */
     fun hasCopy(game: Game): Boolean? = if (romm == null) null else catalog?.containsKey(game.fileKey)
 
+    /** Its number on RomM, if RomM has this very file. */
+    fun idOf(game: Game): Int? = if (romm == null) null else catalog?.get(game.fileKey)
+
     /** Finds out which games RomM has, but not every time. */
     fun refreshCatalog(force: Boolean) {
         val server = romm ?: return
