@@ -77,7 +77,8 @@ class Romm(private val server: String, private val token: String) : ArtSource {
                     server = server,
                     userCode = json.getString("user_code"),
                     deviceCode = json.getString("device_code"),
-                    page = server + json.getString("verification_path"),
+                    // The page has no field for the code, so it must be in the address.
+                    page = server + json.getString("verification_path_complete"),
                     interval = json.getInt("interval"),
                 )
             }

@@ -58,7 +58,7 @@ private fun RommForm() {
     if (pairing != null) {
         Text("On your phone or computer, open", color = palette.text)
         Text(pairing.page, color = palette.text, style = MaterialTheme.typography.titleMedium)
-        Text("and enter this code:", color = palette.text)
+        Text("and approve this code:", color = palette.text)
         Text(pairing.userCode, color = palette.accentText, style = MaterialTheme.typography.displayMedium)
         TextButton(onClick = { Home.back() }) { Text("Cancel") }
         return
