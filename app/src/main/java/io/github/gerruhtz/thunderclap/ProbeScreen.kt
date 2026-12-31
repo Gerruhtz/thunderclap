@@ -47,7 +47,8 @@ fun ProbeScreen(
     val apps by produceState(emptyList<AppEntry>()) {
         value = withContext(Dispatchers.IO) { loadApps(context) }
     }
-    var focusLock by remember { mutableStateOf(readFocusLock(context)) }
+    // Read again whenever the controls move between screens.
+    val focusLock = remember(hasControls) { readFocusLock(context) }
     var target by remember { mutableIntStateOf(displayId) }
 
     MaterialTheme(colorScheme = darkColorScheme()) {
@@ -69,18 +70,7 @@ fun ProbeScreen(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FocusLock.entries.forEach { lock ->
-                        FilterChip(
-                            selected = lock == focusLock,
-                            onClick = {
-                                writeFocusLock(context, lock)
-                                focusLock = readFocusLock(context)
-                            },
-                            label = { Text(lock.label) },
-                        )
-                    }
-                }
+                Text("Focus lock: ${focusLock?.label ?: "unknown"}")
 
                 Row(
                     modifier = Modifier.weight(1f),

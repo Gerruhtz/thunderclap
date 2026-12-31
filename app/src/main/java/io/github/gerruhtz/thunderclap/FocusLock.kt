@@ -3,7 +3,12 @@ package io.github.gerruhtz.thunderclap
 import android.content.Context
 import android.provider.Settings
 
-/** AYN's setting for which screen the physical controls go to. */
+/**
+ * AYN's setting for which screen the physical controls go to.
+ *
+ * Read-only: Android refuses to let a normal app change it, even with
+ * WRITE_SETTINGS or WRITE_SECURE_SETTINGS.
+ */
 enum class FocusLock(val value: Int, val label: String) {
     FollowTouch(0, "Follow touch"),
     Top(1, "Always top"),
@@ -21,16 +26,4 @@ fun readFocusLock(context: Context): FocusLock? = try {
 } catch (e: SecurityException) {
     ProbeLog.add("Focus lock unreadable: ${e.message}")
     null
-}
-
-/** Tries to change the setting, and logs whether Android allowed it. */
-fun writeFocusLock(context: Context, lock: FocusLock) {
-    val result = try {
-        if (Settings.System.putInt(context.contentResolver, KEY, lock.value)) "accepted" else "ignored"
-    } catch (e: SecurityException) {
-        "refused: ${e.message}"
-    } catch (e: IllegalArgumentException) {
-        "refused: ${e.message}"
-    }
-    ProbeLog.add("Focus lock ${lock.value} $result, canWrite=${Settings.System.canWrite(context)}")
 }
