@@ -1,6 +1,7 @@
 package io.github.gerruhtz.thunderclap
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -89,5 +90,13 @@ class ScannerTest {
     fun `a game made of several files is the same as its folder on RomM`() {
         val game = Game("uri", "Dr. X (USA).cue", "Dr. X", "psx", listOf("a", "b"), size = 10, relatedSize = 90)
         assertEquals(setKey("psx", "Dr. X (USA)", 100), game.fileKey)
+    }
+
+    @Test
+    fun `other punctuation in the name does not make another game`() {
+        fun key(name: String, size: Long = 5) = Game("uri", name, "", "gbc", size = size).fileKey
+        assertEquals(key("Zelda, The - DX (USA, Europe).zip"), key("Zelda_ The - DX (USA_ Europe).zip"))
+        assertNotEquals(key("Zelda.zip"), key("Zelda 2.zip"))
+        assertNotEquals(key("Zelda.zip"), key("Zelda.zip", size = 6))
     }
 }

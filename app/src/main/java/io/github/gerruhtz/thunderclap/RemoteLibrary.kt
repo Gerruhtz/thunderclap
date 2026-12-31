@@ -104,7 +104,7 @@ class RemoteLibrary(
 
     /** The files RomM has, by [Game.fileKey]. Kept on disk, so we also know without a connection. */
     private var catalog by mutableStateOf<Map<String, Int>?>(null)
-    private val catalogFile = File(context.filesDir, "romm-catalog.json")
+    private val catalogFile = File(context.filesDir, "romm-catalog-2.json")
     private var cataloging: Job? = null
 
     @Volatile

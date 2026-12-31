@@ -28,7 +28,7 @@ data class Game(
     /** The same on this device and on RomM, if it is the same file or set of files. */
     val fileKey: String
         get() = if (related.isEmpty()) {
-            "$consoleId/${fileName.lowercase()}/$size"
+            "$consoleId/${sameName(fileName)}/$size"
         } else {
             setKey(consoleId, fileName.substringBeforeLast('.'), totalSize)
         }
@@ -40,7 +40,11 @@ data class Game(
 }
 
 /** The [Game.fileKey] of a game made of several files, which is a folder on RomM. */
-fun setKey(consoleId: String, name: String, size: Long): String = "$consoleId/${name.lowercase()}/set/$size"
+fun setKey(consoleId: String, name: String, size: Long): String = "$consoleId/${sameName(name)}/set/$size"
+
+/** Tools that copy games replace different characters, so "Zelda, The" can also be "Zelda_ The". */
+private fun sameName(name: String): String =
+    name.lowercase().map { if (it.isLetterOrDigit()) it else '_' }.joinToString("")
 
 const val REMOTE = "romm:"
 
