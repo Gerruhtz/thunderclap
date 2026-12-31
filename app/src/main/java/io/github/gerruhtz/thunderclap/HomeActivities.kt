@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -178,6 +179,11 @@ abstract class HomeActivity(private val role: String) : ComponentActivity() {
             SideEffect {
                 (window.decorView as ViewGroup).descendantFocusability =
                     if (needsFocus) ViewGroup.FOCUS_AFTER_DESCENDANTS else ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            }
+            val focus = LocalFocusManager.current
+            LaunchedEffect(needsFocus) {
+                // Otherwise whatever gets focus after typing keeps looking pressed.
+                if (!needsFocus) focus.clearFocus(force = true)
             }
             val light = Home.theme == Theme.Light
             LaunchedEffect(light) {

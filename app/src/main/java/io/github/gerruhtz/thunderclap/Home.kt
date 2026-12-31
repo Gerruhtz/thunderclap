@@ -782,7 +782,10 @@ object Home {
                 conflicts = report.conflicts
                 ProbeLog.add("Saves: ${report.uploaded} up, ${report.downloaded} down, ${report.conflicts.size} to choose")
                 if (!quiet) message = "Saves synced: ${report.uploaded} sent, ${report.downloaded} received"
-                if (conflicts.isNotEmpty()) message = "${conflicts.size} saves differ from RomM. Choose in Settings, Sync saves."
+                if (conflicts.isNotEmpty()) {
+                    val what = if (conflicts.size == 1) "The save of ${conflicts[0].game.title} differs" else "${conflicts.size} saves differ"
+                    message = "$what from RomM. Choose in Settings, Sync saves."
+                }
             }
             if (problem != null && !quiet) message = problem
         }
