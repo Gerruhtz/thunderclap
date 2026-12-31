@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
@@ -18,6 +19,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -97,6 +100,7 @@ object Home {
     /** How far left and right jump in a list of games. */
     private const val LIST_JUMP = 5
     private const val DOWNLOADS_AT_ONCE = 4
+    private const val JINGLE_DELAY_MS = 700L
 
     /** How long RetroArch gets to either show itself or quit. */
     private const val QUIT_CHECK_MS = 1500L
@@ -105,6 +109,9 @@ object Home {
     private lateinit var context: Context
     private lateinit var store: LibraryStore
     private lateinit var artwork: Artwork
+    private lateinit var jingles: Jingles
+    private var sources = emptyList<ArtSource>()
+    private var romm: Romm? = null
 
     private var games by mutableStateOf(emptyList<Game>())
     private var hasRoots by mutableStateOf(false)
@@ -112,11 +119,14 @@ object Home {
     private var dockKeys by mutableStateOf(emptyList<String>())
     private var relaunch: Job? = null
     private var artworkJob: Job? = null
+    private var pairingJob: Job? = null
     private val selections = mutableStateMapOf<Page, Int>()
 
     /** Go up when a choice or image changes, so the screens look again. */
     private var choicesMade by mutableIntStateOf(0)
     private var imagesFound by mutableIntStateOf(0)
+    private var jingleChoices by mutableIntStateOf(0)
+    private var jinglesOn by mutableStateOf(false)
 
     var apps by mutableStateOf(emptyList<AppEntry>())
         private set
@@ -134,6 +144,12 @@ object Home {
         private set
     var debug by mutableStateOf(false)
 
+    /** The account being connected, if any. */
+    var account by mutableStateOf<Account?>(null)
+        private set
+    var pairing by mutableStateOf<RommPairing?>(null)
+        private set
+
     /** Whether the bottom screen shows all apps instead of the selected game. */
     var drawerOpen by mutableStateOf(false)
 
@@ -150,13 +166,17 @@ object Home {
     val columns: Int get() = if (browsingOnBottom) 4 else 6
 
     /** Whether the top screen shows Thunderclap rather than a game or app. */
-    var topShowing = false
+    var topShowing by mutableStateOf(false)
 
     fun start(applicationContext: Context) {
         if (::context.isInitialized) return
         context = applicationContext
         store = LibraryStore(context)
         artwork = Artwork(context)
+        jingles = Jingles(context)
+        jinglesOn = store.jinglesOn()
+        loadSources()
+        scope.launch { followJingles() }
         hasRoots = store.roots().isNotEmpty()
         lastPlayed = store.lastPlayed()
         dockKeys = store.dock()
@@ -280,6 +300,11 @@ object Home {
         message = null
         when {
             debug -> debug = false
+            account != null -> {
+                pairingJob?.cancel()
+                pairing = null
+                account = null
+            }
             drawerOpen -> drawerOpen = false
             menu != null -> menu = null
             else -> page = Page.Consoles
@@ -361,6 +386,12 @@ object Home {
                     MenuItem("Scan for games") { rescan() },
                     MenuItem("Get missing artwork") { getArtwork(retry = true) },
                     MenuItem("Add ROM folder") { it.pickFolder() },
+                    MenuItem("Play jingles", checked = jinglesOn) {
+                        jinglesOn = !jinglesOn
+                        store.setJinglesOn(jinglesOn)
+                    },
+                    accountItem(Account.RomM),
+                    accountItem(Account.ScreenScraper),
                     MenuItem("Hardware test") { debug = true },
                 ),
             )
@@ -373,7 +404,7 @@ object Home {
         val installed = installedEmulators(context, game.consoleId)
         return Menu(
             game.title,
-            listOf(MenuItem("Play") { play(it, game) }) +
+            listOf(MenuItem("Play") { play(it, game) }) + jingleItems(game) +
                 installed.map { emulator ->
                     MenuItem("This game: ${emulator.name}", emulator == current) {
                         store.chooseForGame(game, emulator)
@@ -409,15 +440,23 @@ object Home {
             } finally {
                 progress = null
             }
-            val network = context.getSystemService(ConnectivityManager::class.java)
-            if (network.activeNetwork != null && !network.isActiveNetworkMetered) getArtwork(retry = false)
+            if (canDownload()) getArtwork(retry = false)
         }
     }
 
-    private fun getArtwork(retry: Boolean) {
-        if (artworkJob?.isActive == true) return
+    /** Not on a metered connection. */
+    private fun canDownload(): Boolean = context.getSystemService(ConnectivityManager::class.java)
+        .let { it.activeNetwork != null && !it.isActiveNetworkMetered }
+
+    /** Gets missing artwork, or when [from] is given, that source's version of everything. */
+    private fun getArtwork(retry: Boolean, from: ArtSource? = null) {
+        if (artworkJob?.isActive == true && from == null) return
+        artworkJob?.cancel()
         artworkJob = scope.launch {
-            val todo = withContext(Dispatchers.IO) { artwork.incomplete(games, retry) }
+            var active = if (from != null) listOf(from) else sources
+            val todo = withContext(Dispatchers.IO) {
+                if (from != null) games.filter { from.covers(it.consoleId) } else artwork.incomplete(games, active, retry)
+            }
             if (todo.isEmpty()) {
                 if (retry) message = "All games have artwork"
                 return@launch
@@ -427,22 +466,113 @@ object Home {
             try {
                 for (batch in todo.chunked(DOWNLOADS_AT_ONCE)) {
                     progress = "Getting artwork… $done of ${todo.size}"
-                    coroutineScope {
-                        batch.map { async(Dispatchers.IO) { artwork.fetch(it) } }.awaitAll()
+                    val failed = coroutineScope {
+                        batch.map { async(Dispatchers.IO) { artwork.fetch(it, active, replace = from != null) } }.awaitAll()
+                    }.flatMap { it.entries }.associate { it.key to it.value }
+                    for ((source, error) in failed) {
+                        ProbeLog.add("${source.name} failed: ${error.message}")
+                        message = "${source.name}: ${error.message}"
                     }
+                    active = active - failed.keys
+                    if (active.isEmpty()) return@launch
                     done += batch.size
                     imagesFound++
                 }
-                val without = todo.count { artwork.find(it, Art.Box) == null }
                 val seconds = (SystemClock.elapsedRealtime() - started) / 1000
-                ProbeLog.add("Artwork: looked up ${todo.size} games in $seconds s, $without without box art")
-                if (retry) message = if (without == 0) "All games have artwork" else "No box art found for $without games"
-            } catch (e: IOException) {
-                ProbeLog.add("Artwork stopped: ${e.message}")
-                message = "Couldn't reach the artwork server"
+                val counts = Art.entries.joinToString { art -> "${todo.count { artwork.find(it, art) != null }} ${art.name}" }
+                ProbeLog.add("Artwork: looked up ${todo.size} games in $seconds s, now have $counts")
+                val without = todo.count { artwork.find(it, Art.Box) == null }
+                if (retry) message = if (without == 0) "All games have box art" else "No box art found for $without games"
             } finally {
                 progress = null
             }
         }
+    }
+
+    /** Uses the accounts the user has connected, best source first. */
+    private fun loadSources() {
+        romm = store.login(Account.RomM)?.let { (server, token) -> Romm(server, token) }
+        val screenScraper = store.login(Account.ScreenScraper)?.let { (user, password) ->
+            ScreenScraper(context, user, password)
+        }
+        sources = listOfNotNull(romm, screenScraper, Libretro())
+    }
+
+    fun connectRomm(address: String) {
+        message = "Connecting…"
+        pairingJob?.cancel()
+        pairingJob = scope.launch {
+            try {
+                val started = withContext(Dispatchers.IO) { Romm.pair(address, store.deviceId()) }
+                pairing = started
+                message = null
+                var token: String? = null
+                while (token == null) {
+                    delay(started.interval * 1000L)
+                    token = withContext(Dispatchers.IO) { Romm.token(started) }
+                }
+                finishConnecting(Account.RomM, started.server to token)
+                getArtwork(retry = true, from = romm)
+            } catch (e: IOException) {
+                ProbeLog.add("RomM pairing failed: ${e.message}")
+                pairing = null
+                message = if (e is HttpException && e.status == 400) "The code was refused or expired" else "Couldn't connect: ${e.message}"
+            } catch (e: IllegalArgumentException) {
+                message = "That is not a valid address"
+            }
+        }
+    }
+
+    fun connectScreenScraper(user: String, password: String) {
+        finishConnecting(Account.ScreenScraper, user to password)
+        getArtwork(retry = true)
+    }
+
+    private fun finishConnecting(connected: Account, login: Pair<String, String>) {
+        store.setLogin(connected, login)
+        loadSources()
+        pairing = null
+        account = null
+        message = "Connected to ${connected.name}"
+    }
+
+    private fun accountItem(kind: Account): MenuItem = if (store.login(kind) == null) {
+        MenuItem("Connect ${kind.name}") { account = kind }
+    } else {
+        MenuItem("Disconnect ${kind.name}", checked = true) {
+            store.setLogin(kind, null)
+            loadSources()
+        }
+    }
+
+    /** Plays the selected game's jingle once the selection rests. */
+    private suspend fun followJingles() {
+        snapshotFlow {
+            val game = if (jinglesOn && topShowing && page is Page.Games) selected?.game else null
+            game to jingleChoices
+        }.distinctUntilChanged().collectLatest { (game, _) ->
+            jingles.stop()
+            if (game == null) return@collectLatest
+            delay(JINGLE_DELAY_MS)
+            try {
+                val chosen = store.jingle(game)
+                val file = withContext(Dispatchers.IO) { jingles.file(game, chosen, canDownload()) }
+                if (file != null) jingles.play(file)
+            } catch (e: IOException) {
+                ProbeLog.add("No jingle: ${e.message}")
+            }
+        }
+    }
+
+    private fun jingleItems(game: Game): List<MenuItem> {
+        val options = if (jinglesOn) jingles.known(game) else emptyList()
+        if (options.size < 2) return emptyList()
+        val current = options.indexOfFirst { it.file == store.jingle(game) }.coerceAtLeast(0)
+        return listOf(
+            MenuItem("Next jingle (${current + 1} of ${options.size})") {
+                store.setJingle(game, options[(current + 1) % options.size].file)
+                jingleChoices++
+            },
+        )
     }
 }

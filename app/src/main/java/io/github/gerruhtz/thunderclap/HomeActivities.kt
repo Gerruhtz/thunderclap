@@ -85,7 +85,7 @@ abstract class HomeActivity(private val role: String) : ComponentActivity() {
             // stops swallowing the first D-pad press after a touch.
             SideEffect {
                 (window.decorView as ViewGroup).descendantFocusability =
-                    if (Home.debug) ViewGroup.FOCUS_AFTER_DESCENDANTS else ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                    if (Home.debug || Home.account != null) ViewGroup.FOCUS_AFTER_DESCENDANTS else ViewGroup.FOCUS_BLOCK_DESCENDANTS
             }
             MaterialTheme(colorScheme = darkColorScheme()) {
                 when {
@@ -97,7 +97,8 @@ abstract class HomeActivity(private val role: String) : ComponentActivity() {
                         lastInput = lastInput,
                         onLaunch = { app, displayId -> launchOn(app, displayId) },
                     )
-                    (this is MainActivity) != Home.browsingOnBottom -> BrowseScreen(this)
+                    (this is MainActivity) != Home.browsingOnBottom ->
+                        Home.account?.let { AccountScreen(it) } ?: BrowseScreen(this)
                     this is MainActivity -> PreviewScreen(this)
                     else -> CompanionScreen(this)
                 }
@@ -139,7 +140,7 @@ abstract class HomeActivity(private val role: String) : ComponentActivity() {
             recordInput(key)
             log("$key from ${event.device?.name ?: "unknown device"}")
         }
-        if (!Home.debug && Home.onKey(this, event)) return true
+        if (!Home.debug && Home.account == null && Home.onKey(this, event)) return true
         return super.dispatchKeyEvent(event)
     }
 

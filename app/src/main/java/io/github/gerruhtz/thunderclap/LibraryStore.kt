@@ -9,11 +9,13 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
+import java.util.UUID
 
 /** What Thunderclap remembers: the scanned games and what the user chose. */
 class LibraryStore(private val context: Context) {
     private val file = File(context.filesDir, "library.json")
     private val choices = context.getSharedPreferences("emulators", Context.MODE_PRIVATE)
+    private val accounts = context.getSharedPreferences("accounts", Context.MODE_PRIVATE)
 
     /** ROM folders we still have access to. Android keeps this list for us. */
     fun roots(): List<Uri> = context.contentResolver.persistedUriPermissions
@@ -85,6 +87,29 @@ class LibraryStore(private val context: Context) {
 
     fun setLayout(layout: Layout) = choices.edit().putString("layout", layout.name).apply()
 
+    fun jinglesOn(): Boolean = choices.getBoolean("jingles", false)
+
+    fun setJinglesOn(on: Boolean) = choices.edit().putBoolean("jingles", on).apply()
+
+    fun jingle(game: Game): String? = choices.getString("jingle:${game.uri}", null)
+
+    fun setJingle(game: Game, file: String) = choices.edit().putString("jingle:${game.uri}", file).apply()
+
+    /** The two parts of a login: server and token, or username and password. */
+    fun login(account: Account): Pair<String, String>? {
+        val first = accounts.getString("${account.name}.1", null) ?: return null
+        return first to accounts.getString("${account.name}.2", null).orEmpty()
+    }
+
+    fun setLogin(account: Account, login: Pair<String, String>?) = accounts.edit()
+        .putString("${account.name}.1", login?.first)
+        .putString("${account.name}.2", login?.second)
+        .apply()
+
+    /** Lets a RomM server recognize this installation. */
+    fun deviceId(): String = accounts.getString("device", null)
+        ?: UUID.randomUUID().toString().also { accounts.edit().putString("device", it).apply() }
+
     /** Apps in the bottom screen's dock, in the order they were added. */
     fun dock(): List<String> = choices.getString("dock", null)?.split('\n')?.filter { it.isNotEmpty() }.orEmpty()
 
@@ -112,5 +137,3 @@ class LibraryStore(private val context: Context) {
         return nodes
     }
 }
-
-private fun JSONArray.objects(): List<JSONObject> = List(length()) { getJSONObject(it) }

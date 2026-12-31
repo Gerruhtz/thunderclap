@@ -14,6 +14,7 @@ version yet.
 - Two layouts, chosen in Settings: browse on top with a companion screen below
   (like NeoStation, the default), or browse on the bottom with a large preview on
   top (like Cocoon). Both have our own design and artwork.
+- Light, dark and OLED (pure black) mode.
 
 ## Features
 
@@ -39,6 +40,9 @@ version yet.
 - Scrape artwork, including hero art.
 - Must work without a RomM server. When one is connected, its artwork and
   metadata come first and other sources only fill the gaps.
+- Sources, in order: RomM, ScreenScraper (own account), libretro (no account).
+- Optional jingles for the selected game, downloaded from Cocoon Community
+  Jingles. Never bundled, as they are not ours to pass on.
 
 ### RomM integration
 
@@ -78,8 +82,6 @@ Findings (2026-12-31):
 
 - **Smart folders:** only per console, or also favorites, recently played and
   custom rules?
-- **Scraping:** libretro's library needs no account but has only box art and
-  screenshots. Which source gives us real hero art and descriptions?
 - **RomM:** how are save conflicts resolved, and which emulators' saves and
   states can we reach?
 - **RetroAchievements:** what do we show, and on which screen?

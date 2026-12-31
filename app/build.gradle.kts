@@ -15,6 +15,11 @@ android {
         targetSdk = 37
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
         versionName = "0.0.1"
+
+        // ScreenScraper gives these to each app. Builds without them can't use it.
+        for (name in listOf("SCREENSCRAPER_DEV_ID", "SCREENSCRAPER_DEV_PASSWORD")) {
+            buildConfigField("String", name, "\"${System.getenv(name).orEmpty()}\"")
+        }
     }
 
     signingConfigs {
@@ -35,6 +40,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     compileOptions {

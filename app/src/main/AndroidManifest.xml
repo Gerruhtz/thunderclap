@@ -13,12 +13,14 @@
         </intent>
     </queries>
 
+    <!-- Clear text traffic is for RomM servers at home, which rarely have HTTPS. -->
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:resizeableActivity="true"
-        android:theme="@style/Theme.Thunderclap">
+        android:theme="@style/Theme.Thunderclap"
+        android:usesCleartextTraffic="true">
 
         <activity
             android:name=".MainActivity"

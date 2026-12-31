@@ -286,7 +286,14 @@ private fun GamesPage(activity: HomeActivity) {
 @Composable
 private fun Backdrop(game: Game) {
     Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Night, consoleColor(game.consoleId)))))
-    GameImage(game, Art.Box, Art.Screen, SMALL, Modifier.fillMaxSize().blur(28.dp), alpha = 0.6f)
+    val hero = Home.image(game, Art.Hero)
+    if (hero != null) {
+        rememberImage(hero, LARGE)?.let {
+            Image(it, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        }
+    } else {
+        GameImage(game, Art.Box, Art.Screen, SMALL, Modifier.fillMaxSize().blur(28.dp), alpha = 0.6f)
+    }
     Box(Modifier.fillMaxSize().background(Night.copy(alpha = 0.45f)))
 }
 

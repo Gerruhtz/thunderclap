@@ -23,7 +23,7 @@ private val cache = object : LruCache<String, Bitmap>(CACHE_BYTES) {
 /** Loads [file] at roughly [size] pixels, or null while loading or without a file. */
 @Composable
 fun rememberImage(file: File?, size: Int): ImageBitmap? {
-    val key = "${file?.path}@$size"
+    val key = "${file?.path}@$size@${file?.lastModified()}"
     val image by produceState(cache.get(key), key) {
         value = cache.get(key)
         if (value == null && file != null) {
