@@ -7,9 +7,17 @@ otherwise you can run a second app there.
 
 ## Status
 
-Very early. Thunderclap finds the games in your ROM folders, groups them per
-console and starts them in the emulators you have installed. Box art
-and screenshots come from [libretro's thumbnail
+Early, but usable. Thunderclap finds the games in your ROM folders, groups them
+per console and starts them in the emulators you have installed. Browse with tabs
+on the top screen or tiles on the bottom one.
+
+Optional, with your own accounts:
+
+- [RomM](https://romm.app): browse, download and move games, and sync saves
+- [RetroAchievements](https://retroachievements.org): see your achievements
+- [SteamGridDB](https://www.steamgriddb.com): more artwork
+
+Other artwork comes from [libretro's thumbnail
 library](https://thumbnails.libretro.com), which is sent the names of your games.
 See [REQUIREMENTS.md](REQUIREMENTS.md) for what is planned.
 

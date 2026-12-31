@@ -25,6 +25,8 @@ version yet.
 - Option 2:
   - Tiles on bottom screen
   - Hero Art on top screen per game or console
+- Modern glass: frosted panels over the art of the selected game.
+- Search by name, on the device and on RomM at once.
 
 ### ROM discovery and smart folders
 
@@ -61,12 +63,18 @@ version yet.
 - Free up space: delete a game that RomM has, or upload it to RomM first. Never
   delete one before checking that RomM has an exact copy.
 - Sync saves and save states, without ever silently losing progress when two
-  devices have changed the same save.
+  devices have changed the same save: then the user chooses. Whatever gets
+  replaced on the device can be put back.
+- Only saves in folders the user can share with us: RetroArch's, and those of
+  emulators that save in a folder of the user's choice. Android closes the
+  private folders of melonDS, Dolphin, ARMSX2 and others to us.
 
 ### RetroAchievements integration
 
 - Connect to the user's [RetroAchievements](https://retroachievements.org)
   account.
+- A tab with the games they played and how far they are, and the achievements of
+  any game from its options.
 
 ### Offline RetroAchievements proxy
 
@@ -93,6 +101,3 @@ Findings (2026-12-31):
 
 - **Smart folders:** only per console, or also favorites, recently played and
   custom rules?
-- **RomM:** how are save conflicts resolved, and which emulators' saves and
-  states can we reach?
-- **RetroAchievements:** what do we show, and on which screen?
