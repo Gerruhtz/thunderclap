@@ -10,7 +10,9 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -54,7 +56,8 @@ class Menu(val title: String, val items: List<MenuItem>)
  */
 @SuppressLint("StaticFieldLeak") // Holds the application context only.
 object Home {
-    const val COLUMNS = 4
+    /** How long RetroArch gets to either show itself or quit. */
+    private const val QUIT_CHECK_MS = 1500L
 
     private val scope = MainScope()
     private lateinit var context: Context
@@ -63,6 +66,7 @@ object Home {
     private var games by mutableStateOf(emptyList<Game>())
     private var apps by mutableStateOf(emptyList<AppEntry>())
     private var hasRoots by mutableStateOf(false)
+    private var relaunch: Job? = null
     private val selections = mutableStateMapOf<Page, Int>()
 
     var page by mutableStateOf<Page>(Page.Consoles)
@@ -79,6 +83,12 @@ object Home {
 
     /** How many home screens are showing on the bottom display. */
     var bottomScreens by mutableIntStateOf(0)
+
+    /** Whether the top screen shows Thunderclap rather than a game or app. */
+    var topShowing = false
+
+    /** The top screen is wider, so it fits more tiles in a row. */
+    val columns: Int get() = if (bottomScreens > 0) 4 else 6
 
     fun start(applicationContext: Context) {
         if (::context.isInitialized) return
@@ -142,11 +152,11 @@ object Home {
         }
         val count = tiles.size
         if (count == 0) return
-        val target = selection + dx + dy * COLUMNS
+        val target = selection + dx + dy * columns
         when {
             target in 0 until count -> select(target)
             // Down from above a half-filled last row goes to its last tile.
-            dy > 0 && selection / COLUMNS < (count - 1) / COLUMNS -> select(count - 1)
+            dy > 0 && selection / columns < (count - 1) / columns -> select(count - 1)
         }
     }
 
@@ -186,11 +196,26 @@ object Home {
 
     private fun play(activity: HomeActivity, game: Game) {
         val emulator = store.emulatorFor(game)
-        message = if (emulator == null) {
-            "No installed emulator for ${consoleById(game.consoleId)?.name}"
-        } else {
-            launchGame(activity, game, emulator)
+        if (emulator == null) {
+            message = "No installed emulator for ${consoleById(game.consoleId)?.name}"
+            return
         }
+        message = launchGame(activity, game, emulator)
+        relaunch?.cancel()
+        if (message == null && emulator.quitsWhenSwitching) {
+            relaunch = scope.launch {
+                delay(QUIT_CHECK_MS)
+                if (topShowing) {
+                    ProbeLog.add("${emulator.name} quit, starting it again")
+                    message = launchGame(activity, game, emulator)
+                }
+            }
+        }
+    }
+
+    /** The user went home on purpose, so don't push a game back in front of them. */
+    fun onHomePressed() {
+        relaunch?.cancel()
     }
 
     private fun openAppOnBottom(activity: HomeActivity) {

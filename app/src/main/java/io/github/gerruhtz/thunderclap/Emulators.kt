@@ -21,6 +21,8 @@ class Emulator(
     val consoles: Set<String>,
     /** Extra launch flags, on top of the ones every game gets. */
     private val flags: Int = 0,
+    /** Whether it may quit instead of switching games, so it has to be started again. */
+    val quitsWhenSwitching: Boolean = false,
     private val intent: (pkg: String, file: GameFile) -> Intent?,
 ) {
     fun installedPackage(context: Context): String? = packages.firstOrNull { pkg ->
@@ -47,6 +49,7 @@ private fun retroArch(core: String, coreName: String, vararg consoles: String) =
         name = "RetroArch ($coreName)",
         packages = listOf("com.retroarch.aarch64", "com.retroarch", "com.retroarch.ra32"),
         consoles = consoles.toSet(),
+        quitsWhenSwitching = true,
     ) { pkg, file ->
         file.path?.let { path ->
             Intent(Intent.ACTION_MAIN)

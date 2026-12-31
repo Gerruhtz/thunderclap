@@ -1,12 +1,14 @@
 package io.github.gerruhtz.thunderclap
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.hardware.display.DisplayManager
 import android.os.Bundle
 import android.view.Display
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -14,13 +16,29 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
 /** Home on the main screen. */
-class MainActivity : HomeActivity("Main")
+class MainActivity : HomeActivity("Main") {
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        Home.onHomePressed()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Home.topShowing = true
+    }
+
+    override fun onPause() {
+        Home.topShowing = false
+        super.onPause()
+    }
+}
 
 /** Home on any other screen, if the firmware lets us have it. */
 class SecondaryHomeActivity : HomeActivity("Secondary") {
@@ -63,6 +81,12 @@ abstract class HomeActivity(private val role: String) : ComponentActivity() {
         log("created")
         setContent {
             BackHandler { Home.back() }
+            // We track the selection ourselves. With nothing to focus, Android also
+            // stops swallowing the first D-pad press after a touch.
+            SideEffect {
+                (window.decorView as ViewGroup).descendantFocusability =
+                    if (Home.debug) ViewGroup.FOCUS_AFTER_DESCENDANTS else ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            }
             MaterialTheme(colorScheme = darkColorScheme()) {
                 when {
                     Home.debug -> ProbeScreen(

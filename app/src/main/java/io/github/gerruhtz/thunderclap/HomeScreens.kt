@@ -136,7 +136,7 @@ private fun TileGrid(activity: HomeActivity, modifier: Modifier) {
         if (!fits) state.animateScrollToItem(selection)
     }
     LazyVerticalGrid(
-        columns = GridCells.Fixed(Home.COLUMNS),
+        columns = GridCells.Fixed(Home.columns),
         modifier = modifier.fillMaxWidth(),
         state = state,
         contentPadding = PaddingValues(20.dp),
