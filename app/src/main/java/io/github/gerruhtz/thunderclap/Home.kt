@@ -632,7 +632,7 @@ object Home {
 
     fun onProxyAnswer(allowed: Boolean) {
         val status = proxyStatus ?: return
-        if (allowed) switchProxy(!status.running) else message = "RAOfflineProxy can only be opened by hand then"
+        if (allowed) switchProxy(!status.running) else message = "Offline achievements stay as they are"
     }
 
     private fun switchProxy(on: Boolean) {

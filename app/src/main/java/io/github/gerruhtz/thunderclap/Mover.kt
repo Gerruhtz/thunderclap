@@ -102,7 +102,21 @@ class Mover(private val context: Context) {
             if (!same) throw DownloadRefused("RomM's copy is different, so the game stays here")
         }
         // The sheet goes last, so what is left is still one game if this gets interrupted.
-        io { parts.asReversed().forEach { delete(it.uri) } }
+        io {
+            parts.asReversed().forEach { delete(it.uri) }
+            deleteFolder(parts.first())
+        }
+    }
+
+    /** Removes the folder a game had for itself, once it is empty. */
+    private fun deleteFolder(sheet: Part) {
+        val id = DocumentsContract.getDocumentId(sheet.uri).substringBeforeLast('/')
+        if (id.substringAfterLast('/') != sheet.name.substringBeforeLast('.')) return
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(sheet.uri, id)
+        val isEmpty = context.contentResolver.query(children, arrayOf(Document.COLUMN_DOCUMENT_ID), null, null, null)?.use { it.count == 0 }
+        if (isEmpty == true) {
+            DocumentsContract.deleteDocument(context.contentResolver, DocumentsContract.buildDocumentUriUsingTree(sheet.uri, id))
+        }
     }
 
     /** The sheet first. */
