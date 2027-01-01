@@ -57,10 +57,29 @@ private val gdiTrack = Regex("""track\d+\.(bin|raw|iso|wav)""", RegexOption.IGNO
 private val firmware = setOf("neogeo.zip", "neogeo.7z", "pgm.zip", "qsound.zip", "qsound_hle.zip", "skns.zip", "decocass.zip", "isgsm.zip", "nmk004.zip")
 private val skippedFolders = setOf("savedata", "ppsspp_state", "cheats", "textures", "system")
 
-fun scan(roots: List<Node>): List<Game> =
-    roots.flatMap { scanFolder(it, consoleForFolder(it.name), 0) }
-        .distinctBy { it.uri }
-        .let(::inOrder)
+fun scan(roots: List<Node>): List<Game> = scan(roots, emptyList()).games
+
+/** [unreadable] has the folders that couldn't be read. */
+class Scan(val games: List<Game>, val unreadable: List<Node>)
+
+/**
+ * A folder that can't be read, such as one on a memory card that is not there, keeps
+ * the games it had according to [known].
+ */
+fun scan(roots: List<Node>, known: List<Game>): Scan {
+    val unreadable = mutableListOf<Node>()
+    val games = roots.flatMap { root ->
+        try {
+            scanFolder(root, consoleForFolder(root.name), 0)
+        } catch (e: UnreadableFolder) {
+            unreadable += root
+            known.filter { it.uri.startsWith(root.uri) }
+        }
+    }
+    return Scan(inOrder(games.distinctBy { it.uri }), unreadable)
+}
+
+class UnreadableFolder(cause: Throwable? = null) : Exception(cause)
 
 /** By title, with games of the same name told apart. */
 fun inOrder(games: List<Game>): List<Game> = tellApart(games).sortedBy { it.title.lowercase() }

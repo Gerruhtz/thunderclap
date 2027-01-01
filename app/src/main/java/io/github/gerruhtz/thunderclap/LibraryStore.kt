@@ -108,8 +108,10 @@ class LibraryStore(private val context: Context) {
     }
 
     /** Scans every ROM folder and saves the result. Slow, so keep it off the main thread. */
-    fun rescan(): List<Game> {
-        val games = scan(roots().map(::rootNode))
+    fun rescan(known: List<Game>): Scan {
+        val scan = scan(roots().map { rootNode(it, ::listOrFail) }, known)
+        val games = scan.games
+        if (games == known) return scan
         val json = JSONArray(
             games.map {
                 JSONObject()
@@ -125,7 +127,7 @@ class LibraryStore(private val context: Context) {
         val temporary = File(context.filesDir, "library.json.tmp")
         temporary.writeText(json.toString())
         temporary.renameTo(file)
-        return games
+        return scan
     }
 
     fun emulatorFor(game: Game): Emulator? {
@@ -204,17 +206,31 @@ class LibraryStore(private val context: Context) {
 
     fun setDock(components: List<String>) = choices.edit().putString("dock", components.joinToString("\n")).apply()
 
-    private fun rootNode(tree: Uri): Node {
+    private fun rootNode(tree: Uri): Node = rootNode(tree, ::list)
+
+    private fun rootNode(tree: Uri, list: (Uri, String) -> List<Node>): Node {
         val id = DocumentsContract.getTreeDocumentId(tree)
         val uri = DocumentsContract.buildDocumentUriUsingTree(tree, id).toString()
         return Node(id.substringAfterLast('/').substringAfterLast(':'), uri, true) { list(tree, id) }
     }
 
-    private fun list(tree: Uri, folderId: String): List<Node> {
+    private fun list(tree: Uri, folderId: String): List<Node> = query(tree, folderId, ::list).orEmpty()
+
+    /** Like [list], but a folder that is gone, or whose memory card is, doesn't count as empty. */
+    private fun listOrFail(tree: Uri, folderId: String): List<Node> = try {
+        query(tree, folderId, ::listOrFail) ?: throw UnreadableFolder()
+    } catch (e: SecurityException) {
+        throw UnreadableFolder(e)
+    } catch (e: IllegalArgumentException) {
+        throw UnreadableFolder(e)
+    }
+
+    /** Null when the folder can't be read. [list] is for the folders in it. */
+    private fun query(tree: Uri, folderId: String, list: (Uri, String) -> List<Node>): List<Node>? {
         val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED)
         val uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, folderId)
-        val nodes = mutableListOf<Node>()
-        context.contentResolver.query(uri, columns, null, null, null)?.use { cursor ->
+        return context.contentResolver.query(uri, columns, null, null, null)?.use { cursor ->
+            val nodes = mutableListOf<Node>()
             while (cursor.moveToNext()) {
                 val id = cursor.getString(0)
                 nodes += Node(
@@ -225,7 +241,7 @@ class LibraryStore(private val context: Context) {
                     modified = cursor.getLong(4),
                 ) { list(tree, id) }
             }
+            nodes
         }
-        return nodes
     }
 }

@@ -112,4 +112,19 @@ class ScannerTest {
     fun `arcade firmware is not a game`() {
         assertEquals(setOf("neogeo" to "mslug.zip"), scanNames(folder("neogeo", file("mslug.zip"), file("neogeo.zip"))))
     }
+
+    @Test
+    fun `a folder that can't be read keeps its games`() {
+        val card = Node("card", "uri:card", isFolder = true) { throw UnreadableFolder() }
+        val old = Game("uri:card/A.gba", "A.gba", "A", "gba")
+        val deleted = Game("uri:B.gba", "B.gba", "B", "gba")
+        val result = scan(listOf(card, folder("gba", file("C.gba"))), listOf(old, deleted))
+        assertEquals(listOf("A", "C"), result.games.map { it.title })
+        assertEquals(listOf(card), result.unreadable)
+    }
+
+    @Test
+    fun `usual names of folders are recognized`() {
+        listOf("psx", "PS1", "ps", "PlayStation").forEach { assertEquals(it, "psx", consoleForFolder(it)?.id) }
+    }
 }

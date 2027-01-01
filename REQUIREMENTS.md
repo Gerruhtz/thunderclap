@@ -34,6 +34,9 @@ version yet.
 - Consoles are recognized by the usual folder names (`snes`, `gba`), with file
   extensions as a fallback.
 - Group them automatically into a smart folder per console.
+- Find games that were copied or deleted by other means when the user comes back to
+  Thunderclap, at most once every two minutes. A folder that can't be read, such as
+  one on a memory card that is out, keeps its games.
 - Also smart folders for recently played games and favorites, once there are any.
 
 ### Emulators

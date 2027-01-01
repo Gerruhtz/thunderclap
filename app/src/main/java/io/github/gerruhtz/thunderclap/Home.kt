@@ -201,6 +201,7 @@ object Home {
     /** How long RetroArch gets to either show itself or quit. */
     private const val QUIT_CHECK_MS = 1500L
     private const val PRESSES_FOR_TEST = 7
+    private const val CHECK_INTERVAL_MS = 2 * 60_000L
     private const val SAVES_DELAY_MS = 2000L
     private const val SAVES_INTERVAL_MS = 30_000L
     private const val SAVES_WAIT_MS = 4000L
@@ -220,6 +221,7 @@ object Home {
     /** The download that waits for a folder we can save in. */
     private var waitingForFolder: RemoteGame? = null
     private val scanning = Mutex()
+    private var lastScan = 0L
 
     /** The upload that waits for RomM's owner to allow it. */
     private var waitingForApproval: Game? = null
@@ -324,6 +326,7 @@ object Home {
     fun onTopShown() {
         topShowing = true
         syncSaves(quiet = true)
+        checkForGames()
         refreshProxy()
     }
 
@@ -1209,16 +1212,50 @@ object Home {
         waitingForFolder = null
     }
 
-    /** One at a time, as a finished download also scans. */
-    private suspend fun scan() = scanning.withLock {
+    /** One at a time, as a finished download also scans. Returns the folders that couldn't be read. */
+    private suspend fun scan(): List<Node> = scanning.withLock {
         val before = gamesByUri
-        games = withContext(Dispatchers.IO) {
-            val found = store.rescan()
+        val known = games
+        var unreadable = emptyList<Node>()
+        val found = withContext(Dispatchers.IO) {
+            val scan = store.rescan(known)
+            unreadable = scan.unreadable
+            val found = scan.games
             // With another title, we may find what we didn't before.
             val renamed = found.filter { game -> before[game.uri].let { it != null && it.title != game.title } }
             artwork.forgetMissing(renamed)
             info.forgetMissing(renamed)
             found
+        }
+        lastScan = SystemClock.elapsedRealtime()
+        keepingSelection { games = found }
+        unreadable
+    }
+
+    /** Runs [change], which can add and remove games, and keeps the same ones selected. */
+    private fun keepingSelection(change: () -> Unit) {
+        val here = page
+        val key = selected?.key
+        keepingStartTile(change)
+        val index = tiles.indexOfFirst { it.key == key }
+        if (here != Page.Consoles && index >= 0) selections[here] = index
+    }
+
+    /** Finds games that were added or deleted outside Thunderclap. Stays silent unless there are new ones. */
+    private fun checkForGames() {
+        if (!hasRoots || lastScan == 0L || progress != null || scanning.isLocked) return
+        if (SystemClock.elapsedRealtime() - lastScan < CHECK_INTERVAL_MS) return
+        scope.launch {
+            val before = gamesByUri.keys
+            val unreadable = scan()
+            val added = games.filter { it.uri !in before }
+            ProbeLog.add("Checked for games: ${added.size} new, ${(before - gamesByUri.keys).size} gone, ${unreadable.size} folders unreadable")
+            if (added.isEmpty()) return@launch
+            message = added.singleOrNull()?.let { "New game: ${it.title}" } ?: "${added.size} new games"
+            if (canDownload()) {
+                getArtwork(retry = false)
+                getInfo()
+            }
         }
     }
 
@@ -1227,12 +1264,13 @@ object Home {
         progress = "Scanning for games…"
         scope.launch {
             try {
-                scan()
-                if (!quiet) message = "Found ${games.size} games"
+                val unreadable = scan()
+                if (unreadable.isNotEmpty()) {
+                    message = "Can't read the folder ${unreadable.joinToString { it.name }}. Is its memory card in?"
+                } else if (!quiet) {
+                    message = "Found ${games.size} games"
+                }
                 ProbeLog.add("Found ${games.size} games: ${games.groupingBy { it.consoleId }.eachCount()}")
-            } catch (e: SecurityException) {
-                message = "Can't read a ROM folder. Add it again."
-                ProbeLog.add("Scan refused: ${e.message}")
             } finally {
                 progress = null
             }
