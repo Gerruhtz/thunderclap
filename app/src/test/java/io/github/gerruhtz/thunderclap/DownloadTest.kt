@@ -81,4 +81,12 @@ class DownloadTest {
             assertNotEquals(here.fileKey, other.fileKey)
         }
     }
+
+    @Test
+    fun `a folder the user chose a console for gets its downloads`() {
+        val mine = Node("My discs", "uri:mine", isFolder = true)
+        val root = Node("ROM", "uri:rom", isFolder = true) { listOf(mine) }
+        val target = downloadFolder(listOf(root), consoleById("psx")!!, mapOf("uri:mine" to FolderChoice.For(consoleById("psx")!!)))
+        assertEquals(mine to null, target!!.parent to target.create)
+    }
 }

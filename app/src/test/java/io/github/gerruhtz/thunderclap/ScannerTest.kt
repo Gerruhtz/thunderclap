@@ -118,7 +118,7 @@ class ScannerTest {
         val card = Node("card", "uri:card", isFolder = true) { throw UnreadableFolder() }
         val old = Game("uri:card/A.gba", "A.gba", "A", "gba")
         val deleted = Game("uri:B.gba", "B.gba", "B", "gba")
-        val result = scan(listOf(card, folder("gba", file("C.gba"))), listOf(old, deleted))
+        val result = scan(listOf(card, folder("gba", file("C.gba"))), listOf(old, deleted), emptyMap())
         assertEquals(listOf("A", "C"), result.games.map { it.title })
         assertEquals(listOf(card), result.unreadable)
     }
@@ -126,5 +126,47 @@ class ScannerTest {
     @Test
     fun `usual names of folders are recognized`() {
         listOf("psx", "PS1", "ps", "PlayStation").forEach { assertEquals(it, "psx", consoleForFolder(it)?.id) }
+    }
+
+    private fun unknown(root: Node, choices: Map<String, FolderChoice> = emptyMap()) = scan(listOf(root), emptyList(), choices).unknown
+
+    @Test
+    fun `folders with unclear files are reported`() {
+        val root = folder(
+            "ROM",
+            folder("Old stuff", file("A.cue"), file("A (Track 1).bin"), file("B.iso"), file("C.gba")),
+            folder("BIOS", file("x.zip")),
+            folder("Notes", file("readme.txt")),
+            folder("snes", file("D.zip")),
+        )
+        val found = unknown(root).single()
+        assertEquals("Old stuff" to 2, found.name to found.files)
+        assertEquals(true, consoleById("psx") in found.candidates)
+        assertEquals(false, consoleById("snes") in found.candidates)
+    }
+
+    @Test
+    fun `folders of one game each are reported as the folder they are in`() {
+        val root = folder("ROM", folder("Discs", folder("A", file("A.cue")), folder("B", file("B.chd"))))
+        assertEquals(listOf("Discs" to 2), unknown(root).map { it.name to it.files })
+        assertEquals(setOf("psx" to "A.cue", "psx" to "B.chd"), chosen(root, "uri:Discs", "psx"))
+        val changeable = unknown(root, mapOf("uri:Discs" to FolderChoice.For(consoleById("psx")!!))).single()
+        assertEquals(true, consoleById("saturn") in changeable.candidates)
+    }
+
+    private fun chosen(root: Node, uri: String, console: String) =
+        scan(listOf(root), mapOf(uri to FolderChoice.For(consoleById(console)!!))).map { it.consoleId to it.fileName }.toSet()
+
+    @Test
+    fun `a chosen console leaves folders with a clear name alone`() {
+        val root = folder("ROM", file("A.zip"), file("G.gba"), folder("gb", file("B.zip")), folder("More", file("C.zip")), folder("bios", file("D.zip")))
+        assertEquals(setOf("n64" to "A.zip", "gba" to "G.gba", "gb" to "B.zip", "n64" to "C.zip"), chosen(root, "uri:ROM", "n64"))
+    }
+
+    @Test
+    fun `a folder without games stays quiet`() {
+        val root = folder("ROM", folder("Themes", file("A.zip"), folder("x", file("B.zip"))))
+        val found = unknown(root, mapOf("uri:Themes" to FolderChoice.NoGames)).single()
+        assertEquals(FolderChoice.NoGames, found.choice)
     }
 }

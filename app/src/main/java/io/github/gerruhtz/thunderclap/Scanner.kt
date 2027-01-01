@@ -57,26 +57,44 @@ private val gdiTrack = Regex("""track\d+\.(bin|raw|iso|wav)""", RegexOption.IGNO
 private val firmware = setOf("neogeo.zip", "neogeo.7z", "pgm.zip", "qsound.zip", "qsound_hle.zip", "skns.zip", "decocass.zip", "isgsm.zip", "nmk004.zip")
 private val skippedFolders = setOf("savedata", "ppsspp_state", "cheats", "textures", "system")
 
-fun scan(roots: List<Node>): List<Game> = scan(roots, emptyList()).games
+/** Folders that have files like games, which are not. */
+private val notForGames = setOf("bios", "firmware", "saves", "states", "android")
+
+/** What the user said about a folder whose name we don't know. */
+sealed interface FolderChoice {
+    data class For(val console: Console) : FolderChoice
+    data object NoGames : FolderChoice
+}
+
+/** A folder whose name says nothing, with [files] that could be for several consoles. */
+data class UnknownFolder(val uri: String, val name: String, val files: Int, val extensions: Set<String>, val choice: FolderChoice? = null) {
+    /** The consoles that use files like these. */
+    val candidates: List<Console> get() = consoles.filter { console -> extensions.any { it in console.extensions } }
+}
+
+fun scan(roots: List<Node>, choices: Map<String, FolderChoice> = emptyMap()): List<Game> = scan(roots, emptyList(), choices).games
 
 /** [unreadable] has the folders that couldn't be read. */
-class Scan(val games: List<Game>, val unreadable: List<Node>)
+class Scan(val games: List<Game>, val unreadable: List<Node>, val unknown: List<UnknownFolder>)
 
 /**
  * A folder that can't be read, such as one on a memory card that is not there, keeps
- * the games it had according to [known].
+ * the games it had according to [known]. [choices] are by the address of the folder.
  */
-fun scan(roots: List<Node>, known: List<Game>): Scan {
+fun scan(roots: List<Node>, known: List<Game>, choices: Map<String, FolderChoice>): Scan {
     val unreadable = mutableListOf<Node>()
+    val unknown = mutableListOf<UnknownFolder>()
     val games = roots.flatMap { root ->
         try {
-            scanFolder(root, consoleForFolder(root.name), 0)
+            val found = scanFolder(root, consoleForFolder(root.name), false, choices, 0)
+            unknown += found.unknown
+            found.games
         } catch (e: UnreadableFolder) {
             unreadable += root
             known.filter { it.uri.startsWith(root.uri) }
         }
     }
-    return Scan(inOrder(games.distinctBy { it.uri }), unreadable)
+    return Scan(inOrder(games.distinctBy { it.uri }), unreadable, unknown.distinctBy { it.uri })
 }
 
 class UnreadableFolder(cause: Throwable? = null) : Exception(cause)
@@ -94,21 +112,34 @@ private fun tellApart(games: List<Game>): List<Game> {
     }
 }
 
-/** With no known [console], subfolder names and then file extensions decide. */
-private fun scanFolder(folder: Node, console: Console?, depth: Int): List<Game> {
+private class Found(val games: List<Game>, val unknown: List<UnknownFolder>)
+
+/**
+ * With no known [named] console, subfolder names and then file extensions decide.
+ * When it is [chosen] by the user for a folder above this one, names still go first.
+ */
+private fun scanFolder(folder: Node, named: Console?, chosen: Boolean, choices: Map<String, FolderChoice>, depth: Int): Found {
+    val choice = choices[folder.uri].takeIf { named == null || chosen }
+    val console = (choice as? FolderChoice.For)?.console ?: named
+    val isChosen = chosen || choice is FolderChoice.For
     val (folders, files) = folder.children.partition { it.isFolder }
     val sheetNames = files.filter { it.extension in sheets }.map { it.baseName }
+    val unclear = mutableListOf<Node>()
 
     val games = files.mapNotNull { file ->
         if (file.name.startsWith(".")) return@mapNotNull null
-        if (console?.id in arcadeConsoles && file.name.lowercase() in firmware) return@mapNotNull null
-        val owner = when {
-            console == null -> consoleForExtension(file.extension)
-            file.extension in console.extensions -> console
-            else -> null
-        } ?: return@mapNotNull null
+        if ((console == null || console.id in arcadeConsoles) && file.name.lowercase() in firmware) return@mapNotNull null
         // Only hide tracks that belong to a sheet: a lone .bin can be a whole game.
         if (file.extension in tracks && sheetNames.any { file.name.startsWith(it) }) return@mapNotNull null
+        val owner = when {
+            console != null && file.extension in console.extensions -> console
+            console == null || isChosen -> consoleForExtension(file.extension)
+            else -> null
+        }
+        if (owner == null) {
+            if (console == null && consoles.any { file.extension in it.extensions }) unclear += file
+            return@mapNotNull null
+        }
         val related = if (file.extension in sheets) {
             files.filter {
                 it !== file && (it.name.startsWith(file.baseName) || file.extension == "gdi" && sheetNames.size == 1 && gdiTrack.matches(it.name))
@@ -118,10 +149,33 @@ private fun scanFolder(folder: Node, console: Console?, depth: Int): List<Game> 
         }
         Game(file.uri, file.name, cleanTitle(file.name), owner.id, related.map { it.uri }, file.size, related.sumOf { it.size })
     }
-    if (depth >= MAX_DEPTH) return games
-    return games + folders
-        .filter { !it.name.startsWith(".") && it.name.lowercase() !in skippedFolders }
-        .flatMap { scanFolder(it, console ?: consoleForFolder(it.name), depth + 1) }
+    val inside = if (depth >= MAX_DEPTH) {
+        emptyList()
+    } else {
+        folders.filter { !it.name.startsWith(".") && it.name.lowercase() !in skippedFolders }.map { child ->
+            val inherited = console?.takeUnless { isChosen && child.name.lowercase() in notForGames }
+            val byName = if (console == null || isChosen) consoleForFolder(child.name) else null
+            scanFolder(child, byName ?: inherited, isChosen && byName == null && inherited != null, choices, depth + 1)
+        }
+    }
+    val unknown = when {
+        folder.name.lowercase() in notForGames -> emptyList()
+        choice is FolderChoice.For -> {
+            val all = games + inside.flatMap { it.games }
+            val extensions = files.map { it.extension } + all.map { it.fileName.substringAfterLast('.', "").lowercase() }
+            listOf(UnknownFolder(folder.uri, folder.name, all.size, extensions.toSet(), choice)) + inside.flatMap { it.unknown }
+        }
+        else -> unknownFolders(folder, unclear, inside.flatMap { it.unknown }, choice)
+    }
+    return Found(games + inside.flatMap { it.games }, unknown)
+}
+
+/** Takes folders with one game each together as the folder they are in, as discs often have their own. */
+private fun unknownFolders(folder: Node, unclear: List<Node>, inside: List<UnknownFolder>, choice: FolderChoice?): List<UnknownFolder> {
+    val (single, others) = inside.partition { it.files == 1 && it.choice == null }
+    if (unclear.isEmpty() && single.size < 2 && choice == null) return inside
+    val extensions = unclear.map { it.extension }.toSet() + single.flatMap { it.extensions }
+    return others + UnknownFolder(folder.uri, folder.name, unclear.size + single.size, extensions, choice)
 }
 
 private val tags = Regex("""\s*(\([^)]*\)|\[[^\]]*])""")

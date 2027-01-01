@@ -12,6 +12,9 @@ import java.io.File
 import java.util.UUID
 
 /** What Thunderclap remembers: the scanned games and what the user chose. */
+private const val FOLDER_KEY = "folder:"
+private const val NO_GAMES = "none"
+
 class LibraryStore(private val context: Context) {
     private val file = File(context.filesDir, "library.json")
     private val choices = context.getSharedPreferences("emulators", Context.MODE_PRIVATE)
@@ -109,7 +112,7 @@ class LibraryStore(private val context: Context) {
 
     /** Scans every ROM folder and saves the result. Slow, so keep it off the main thread. */
     fun rescan(known: List<Game>): Scan {
-        val scan = scan(roots().map { rootNode(it, ::listOrFail) }, known)
+        val scan = scan(roots().map { rootNode(it, ::listOrFail) }, known, folderChoices())
         val games = scan.games
         if (games == known) return scan
         val json = JSONArray(
@@ -128,6 +131,22 @@ class LibraryStore(private val context: Context) {
         temporary.writeText(json.toString())
         temporary.renameTo(file)
         return scan
+    }
+
+    /** What the user said about folders with unknown names, by address. */
+    fun folderChoices(): Map<String, FolderChoice> = choices.all.mapNotNull { (key, value) ->
+        if (!key.startsWith(FOLDER_KEY)) return@mapNotNull null
+        val choice = if (value == NO_GAMES) FolderChoice.NoGames else consoleById(value.toString())?.let { FolderChoice.For(it) }
+        choice?.let { key.removePrefix(FOLDER_KEY) to it }
+    }.toMap()
+
+    fun chooseForFolder(uri: String, choice: FolderChoice?) {
+        val value = when (choice) {
+            is FolderChoice.For -> choice.console.id
+            FolderChoice.NoGames -> NO_GAMES
+            null -> null
+        }
+        choices.edit().putString(FOLDER_KEY + uri, value).apply()
     }
 
     fun emulatorFor(game: Game): Emulator? {

@@ -222,6 +222,8 @@ object Home {
     private var waitingForFolder: RemoteGame? = null
     private val scanning = Mutex()
     private var lastScan = 0L
+    /** Folders whose name says nothing about the console. */
+    private var unknownFolders by mutableStateOf(emptyList<UnknownFolder>())
 
     /** The upload that waits for RomM's owner to allow it. */
     private var waitingForApproval: Game? = null
@@ -1129,6 +1131,9 @@ object Home {
             },
             MenuItem("Scan for games") { rescan() },
             MenuItem("Add ROM folder") { it.pickFolder() },
+        ) + listOfNotNull(
+            if (unknownFolders.isEmpty()) null else MenuItem(unknownFoldersLabel()) { openUnknownFolders() },
+        ) + listOf(
             MenuItem("Get missing artwork and info") {
                 getArtwork(retry = true)
                 info.forgetMissing(games)
@@ -1142,6 +1147,40 @@ object Home {
             accountItem(Account.SteamGridDB),
             MenuItem("Version $version") { if (++versionPresses % PRESSES_FOR_TEST == 0) debug = true },
         )
+    }
+
+    private fun skippedFolders(): List<UnknownFolder> = unknownFolders.filter { it.choice == null }
+
+    private fun skippedMessage(skipped: List<UnknownFolder>): String {
+        val what = skipped.singleOrNull()?.name ?: "${skipped.size} folders"
+        return "Found ${games.size} games, skipped $what. See Unknown folders in Settings."
+    }
+
+    private fun unknownFoldersLabel(): String = skippedFolders().size.let { if (it == 0) "Unknown folders" else "Unknown folders ($it skipped)" }
+
+    private fun openUnknownFolders() {
+        menuSelection = 0
+        menu = Menu(
+            "Which console are these folders for?",
+            unknownFolders.sortedBy { it.choice != null }.map { folder ->
+                val state = when (val choice = folder.choice) {
+                    is FolderChoice.For -> choice.console.name
+                    FolderChoice.NoGames -> "No games"
+                    null -> if (folder.files == 1) "1 file" else "${folder.files} files"
+                }
+                MenuItem("${folder.name}: $state", checked = folder.choice != null) { openFolderChoice(folder) }
+            },
+        )
+    }
+
+    private fun openFolderChoice(folder: UnknownFolder) {
+        fun item(label: String, choice: FolderChoice) = MenuItem(label, checked = folder.choice == choice) {
+            store.chooseForFolder(folder.uri, choice)
+            rescan()
+        }
+        val items = folder.candidates.map { item(it.name, FolderChoice.For(it)) } + item("There are no games in here", FolderChoice.NoGames)
+        menuSelection = items.indexOfFirst { it.checked }.coerceAtLeast(0)
+        menu = Menu("Which console is ${folder.name} for?", items)
     }
 
     private fun openThemeMenu() {
@@ -1217,9 +1256,11 @@ object Home {
         val before = gamesByUri
         val known = games
         var unreadable = emptyList<Node>()
+        var unknown = emptyList<UnknownFolder>()
         val found = withContext(Dispatchers.IO) {
             val scan = store.rescan(known)
             unreadable = scan.unreadable
+            unknown = scan.unknown
             val found = scan.games
             // With another title, we may find what we didn't before.
             val renamed = found.filter { game -> before[game.uri].let { it != null && it.title != game.title } }
@@ -1229,6 +1270,7 @@ object Home {
         }
         lastScan = SystemClock.elapsedRealtime()
         keepingSelection { games = found }
+        unknownFolders = unknown
         unreadable
     }
 
@@ -1247,11 +1289,14 @@ object Home {
         if (SystemClock.elapsedRealtime() - lastScan < CHECK_INTERVAL_MS) return
         scope.launch {
             val before = gamesByUri.keys
+            val skippedBefore = skippedFolders().map { it.uri }.toSet()
             val unreadable = scan()
             val added = games.filter { it.uri !in before }
             ProbeLog.add("Checked for games: ${added.size} new, ${(before - gamesByUri.keys).size} gone, ${unreadable.size} folders unreadable")
+            val skipped = skippedFolders().filter { it.uri !in skippedBefore }
+            if (skipped.isNotEmpty()) message = skippedMessage(skipped)
             if (added.isEmpty()) return@launch
-            message = added.singleOrNull()?.let { "New game: ${it.title}" } ?: "${added.size} new games"
+            if (skipped.isEmpty()) message = added.singleOrNull()?.let { "New game: ${it.title}" } ?: "${added.size} new games"
             if (canDownload()) {
                 getArtwork(retry = false)
                 getInfo()
@@ -1268,7 +1313,8 @@ object Home {
                 if (unreadable.isNotEmpty()) {
                     message = "Can't read the folder ${unreadable.joinToString { it.name }}. Is its memory card in?"
                 } else if (!quiet) {
-                    message = "Found ${games.size} games"
+                    val skipped = skippedFolders()
+                    message = if (skipped.isEmpty()) "Found ${games.size} games" else skippedMessage(skipped)
                 }
                 ProbeLog.add("Found ${games.size} games: ${games.groupingBy { it.consoleId }.eachCount()}")
             } finally {

@@ -33,6 +33,8 @@ version yet.
 - The user picks one or more ROM folders.
 - Consoles are recognized by the usual folder names (`snes`, `gba`), with file
   extensions as a fallback.
+- Say which folders were skipped because neither is clear, and let the user choose
+  their console.
 - Group them automatically into a smart folder per console.
 - Find games that were copied or deleted by other means when the user comes back to
   Thunderclap, at most once every two minutes. A folder that can't be read, such as

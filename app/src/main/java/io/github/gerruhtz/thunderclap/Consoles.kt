@@ -20,7 +20,7 @@ private val ambiguous = archives + discs
 
 val consoles = listOf(
     Console("nes", "Nintendo Entertainment System", "NES", 0xFFB3312C, setOf("nes", "famicom", "fc"), archives + setOf("nes", "fds"), "Nintendo - Nintendo Entertainment System"),
-    Console("snes", "Super Nintendo", "SNES", 0xFF6A5ACD, setOf("snes", "sfc", "superfamicom", "sfam"), archives + setOf("sfc", "smc"), "Nintendo - Super Nintendo Entertainment System"),
+    Console("snes", "Super Nintendo", "SNES", 0xFF6A5ACD, setOf("snes", "sfc", "superfamicom", "sfam", "supernes"), archives + setOf("sfc", "smc"), "Nintendo - Super Nintendo Entertainment System"),
     Console("n64", "Nintendo 64", "N64", 0xFF1E8E4E, setOf("n64"), archives + setOf("z64", "n64", "v64"), "Nintendo - Nintendo 64"),
     Console("gc", "GameCube", "GC", 0xFF4B3F9E, setOf("gc", "gamecube", "ngc"), setOf("rvz", "iso", "gcm", "gcz", "ciso"), "Nintendo - GameCube"),
     Console("wii", "Wii", "Wii", 0xFF3A9BC1, setOf("wii"), setOf("wbfs", "rvz", "iso", "wad"), "Nintendo - Wii"),
@@ -39,7 +39,7 @@ val consoles = listOf(
     Console("sega32x", "32X", "32X", 0xFF7A3B5E, setOf("sega32x", "sega32", "32x"), archives + setOf("32x"), "Sega - 32X"),
     Console("saturn", "Saturn", "SAT", 0xFF4A5A8C, setOf("saturn", "segasaturn"), discs, "Sega - Saturn"),
     Console("dreamcast", "Dreamcast", "DC", 0xFFD9772B, setOf("dreamcast", "dc"), archives + setOf("gdi", "cdi", "chd", "cue", "m3u"), "Sega - Dreamcast"),
-    Console("psx", "PlayStation", "PS1", 0xFF5B6CA8, setOf("psx", "ps", "ps1", "playstation"), discs + setOf("pbp", "ecm"), "Sony - PlayStation"),
+    Console("psx", "PlayStation", "PS1", 0xFF5B6CA8, setOf("psx", "ps", "ps1", "playstation", "playstation1", "psone"), discs + setOf("pbp", "ecm"), "Sony - PlayStation"),
     Console("ps2", "PlayStation 2", "PS2", 0xFF243C9C, setOf("ps2", "playstation2"), setOf("iso", "chd", "cso", "gz", "bin"), "Sony - PlayStation 2"),
     Console("psp", "PlayStation Portable", "PSP", 0xFF3B4A5A, setOf("psp"), setOf("iso", "cso", "chd", "pbp"), "Sony - PlayStation Portable"),
     Console("psvita", "PlayStation Vita", "Vita", 0xFF2A5FA5, setOf("psvita", "vita"), setOf("psvita"), "Sony - PlayStation Vita"),
@@ -62,9 +62,20 @@ fun consoleById(id: String): Console? = consolesById[id]
 val arcadeConsoles = setOf("arcade", "neogeo")
 
 fun consoleForFolder(name: String): Console? {
-    val key = name.lowercase().filter { it.isLetterOrDigit() }
-    return consoles.find { key in it.folders }
+    val key = folderKey(name)
+    val withoutMaker = makers.find { key.startsWith(it) }?.let(key::removePrefix)
+    return consolesByFolder[key] ?: consolesByFolder[withoutMaker]
 }
+
+private fun folderKey(name: String) = name.lowercase().filter { it.isLetterOrDigit() }
+
+/** People also write "Nintendo GameCube". */
+private val makers = listOf("nintendo", "sony", "sega", "atari", "snk", "nec", "bandai")
+
+/** By the usual folder names, and the full names that we and libretro use. */
+private val consolesByFolder = consoles.flatMap { console ->
+    (console.folders + listOfNotNull(console.name, console.libretro).map(::folderKey)).map { it to console }
+}.toMap()
 
 /** The console for an extension that only one console uses. */
 fun consoleForExtension(extension: String): Console? =

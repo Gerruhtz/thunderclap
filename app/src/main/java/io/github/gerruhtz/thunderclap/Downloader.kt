@@ -22,11 +22,12 @@ private const val SPARE_BYTES = 200L * 1024 * 1024
 private const val FOLDER_DEPTH = 2
 
 /** The console's own folder, or else the place that has most of the other consoles' folders. */
-fun downloadFolder(roots: List<Node>, console: Console): DownloadFolder? {
+fun downloadFolder(roots: List<Node>, console: Console, choices: Map<String, FolderChoice> = emptyMap()): DownloadFolder? {
+    fun consoleOf(folder: Node) = consoleForFolder(folder.name) ?: (choices[folder.uri] as? FolderChoice.For)?.console
     val folders = roots.flatMap { foldersIn(it, 0) }
-    folders.find { consoleForFolder(it.name) == console }?.let { return DownloadFolder(it, null) }
-    val parent = folders.filter { consoleForFolder(it.name) == null }
-        .maxByOrNull { folder -> folder.children.count { it.isFolder && consoleForFolder(it.name) != null } }
+    (folders.find { consoleForFolder(it.name) == console } ?: folders.find { consoleOf(it) == console })?.let { return DownloadFolder(it, null) }
+    val parent = folders.filter { consoleOf(it) == null }
+        .maxByOrNull { folder -> folder.children.count { it.isFolder && consoleOf(it) != null } }
     return parent?.let { DownloadFolder(it, console.id) }
 }
 
@@ -155,7 +156,7 @@ class Downloader(private val context: Context, private val store: LibraryStore) 
 
     private fun folder(remote: RemoteGame, create: Boolean): Uri? {
         val console = consoleById(remote.game.consoleId) ?: return null
-        val target = downloadFolder(store.writableRoots(), console) ?: return null
+        val target = downloadFolder(store.writableRoots(), console, store.folderChoices()) ?: return null
         val parent = Uri.parse(target.parent.uri)
         return when {
             target.create == null -> parent

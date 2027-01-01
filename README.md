@@ -69,8 +69,10 @@ Or download the APK from the
 
 ## Consoles and emulators
 
-Other usual folder names work too, such as `genesis` for `megadrive`. Files with an
-extension that only one console uses are recognized in any folder.
+Other usual names work too, such as `genesis` or `Sega Mega Drive` for `megadrive`.
+Files with an extension that only one console uses are recognized in any folder. If a
+folder is skipped because its name isn't clear, choose its console under *Unknown
+folders* in Settings.
 
 | Console | Folder | Standalone emulators | RetroArch cores |
 | --- | --- | --- | --- |
