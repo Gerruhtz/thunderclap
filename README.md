@@ -3,6 +3,9 @@
 [![Build](https://github.com/Gerruhtz/thunderclap/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/Gerruhtz/thunderclap/actions/workflows/build.yml)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 
+> **Public beta.** Thunderclap works, but has mostly been tested on one Thor so far.
+> Please [report](https://github.com/Gerruhtz/thunderclap/issues) what doesn't work.
+
 An emulation-focused home launcher for the AYN Thor. Your games on one screen,
 and the other one stays yours: apps that use both screens get both, and otherwise
 you can run a second app there.
@@ -46,12 +49,13 @@ Thunderclap comes without games, firmware or emulators.
 With [Obtainium](https://github.com/ImranR98/Obtainium), which also keeps it up to
 date:
 
-1. Add `https://github.com/Gerruhtz/thunderclap` as an app.
-2. Turn on **Include prereleases**, as there are only test builds for now.
-3. Install Thunderclap.
+1. Add `https://github.com/Gerruhtz/thunderclap` as an app. Leave **Include
+   prereleases** off, as those are development builds.
+2. Install Thunderclap.
 
-Or download the APK from the
-[latest build](https://github.com/Gerruhtz/thunderclap/releases/tag/dev) yourself.
+Or download `thunderclap.apk` from the
+[latest release](https://github.com/Gerruhtz/thunderclap/releases/latest) yourself.
+What changed is in the [changelog](CHANGELOG.md).
 
 ## Getting started
 
@@ -146,9 +150,16 @@ Needs JDK 21 and the Android SDK.
 
 GitHub Actions does the same for every push, and publishes the latest build of
 `main` as the [`dev` pre-release](https://github.com/Gerruhtz/thunderclap/releases/tag/dev).
-Debug builds are signed with `app/debug.keystore`. That key is public, so that
-builds from any machine can update each other, and proves nothing about who made a
-build.
+Those development builds install next to the released app. They are signed with
+`app/debug.keystore`. That key is public, so that builds from any machine can update
+each other, and proves nothing about who made a build.
+
+Releases are built from a version tag and signed with a private key. Its certificate
+has this SHA-256 fingerprint:
+
+```
+46:0F:D6:CF:C4:FE:42:5A:6F:70:C3:F0:55:97:93:09:B7:B4:51:B7:9A:ED:E5:01:0A:AB:8D:98:42:15:95:DF
+```
 
 [REQUIREMENTS.md](REQUIREMENTS.md) describes what Thunderclap should do and why.
 
