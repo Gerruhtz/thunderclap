@@ -34,8 +34,23 @@ jobs:
         run: |
           [ -n "$SIGNING_KEY" ] && [ -n "$SIGNING_PASSWORD" ] || { echo "::error::The secrets SIGNING_KEY and SIGNING_PASSWORD are missing"; exit 1; }
           trap 'rm -f "$SIGNING_KEYSTORE"' EXIT
-          base64 -d <<< "$SIGNING_KEY" > "$SIGNING_KEYSTORE"
-          ./gradlew --no-daemon --console=plain --no-configuration-cache testDebugUnitTest lintDebug assembleRelease
+          base64 -d <<< "$SIGNING_KEY" > "$SIGNING_KEYSTORE" || { echo "::error::SIGNING_KEY is not the text in keystore-base64.txt"; exit 1; }
+          if ! answer=$(LC_ALL=C keytool -list -keystore "$SIGNING_KEYSTORE" -alias thunderclap -storepass:env SIGNING_PASSWORD 2>&1); then
+            case "$answer" in
+              *"password was incorrect"*) echo "::error::SIGNING_PASSWORD is not the password of SIGNING_KEY" ;;
+              *) echo "::error::SIGNING_KEY is not a valid key: $(grep -m1 -i error <<< "$answer")" ;;
+            esac
+            exit 1
+          fi
+          ./gradlew --no-daemon --console=plain --no-configuration-cache testDebugUnitTest lintDebug assembleRelease 2>&1 | tee gradle.log
+      - name: Annotate errors
+        if: failure()
+        shell: bash
+        run: |
+          [ -f gradle.log ] || exit 0
+          { grep -E '^e: |[Ee]rror: ' gradle.log || true
+            grep -A6 'What went wrong' gradle.log || true
+          } | head -10 | sed 's/^/::error::/'
       - name: Check the signature
         shell: bash
         run: |
