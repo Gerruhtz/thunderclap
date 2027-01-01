@@ -342,6 +342,7 @@ object Home {
         saves = SaveSync(context, store)
         achievements = AchievementLibrary(scope, context)
         proxy = OfflineProxy(context)
+        SleepWatcher(scope).register(context)
         jinglesOn = store.jinglesOn()
         remote = RemoteLibrary(scope, context, Downloader(context, store), Mover(context, ::keepSaves), ::addDownloaded, ::removeDeleted)
         loadSources()

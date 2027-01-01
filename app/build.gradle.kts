@@ -3,7 +3,7 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-val version = "0.8.0"
+val version = "0.8.1"
 
 android {
     namespace = "io.github.gerruhtz.thunderclap"

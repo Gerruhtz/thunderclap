@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.1 (public beta)
+
+- After sleep, an app you had closed on the bottom screen no longer comes back over
+  Thunderclap
+
 ## 0.8.0 (public beta)
 
 The first public version. It works, but has mostly been tested on one AYN Thor, so

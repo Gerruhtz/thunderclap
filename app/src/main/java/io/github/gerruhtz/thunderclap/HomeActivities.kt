@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.app.ActivityOptions
 import android.content.Intent
 import android.graphics.Color.TRANSPARENT
-import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.PowerManager
@@ -28,7 +27,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Home on the main screen. */
@@ -41,22 +39,7 @@ class MainActivity : HomeActivity("Main") {
 
     /** An update closes both screens, and Android then opens another launcher on the bottom one. */
     private fun restoreBottomScreen() {
-        if (!Home.hadBottomScreen) return
-        lifecycleScope.launch {
-            // Android may still be opening that other launcher.
-            delay(RESTORE_DELAY_MS)
-            val bottom = bottomDisplayId() ?: return@launch
-            if (Home.bottomScreens > 0) return@launch
-            ProbeLog.add("Taking the bottom screen back")
-            openSecondaryHome(bottom)
-        }
-    }
-
-    private fun openSecondaryHome(displayId: Int) {
-        val home = Intent(this, SecondaryHomeActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            .putExtra(EXTRA_NOT_HOME_BUTTON, true)
-        startActivity(home, ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle())
+        if (Home.hadBottomScreen) lifecycleScope.launch { takeBottomScreenBack(applicationContext) }
     }
 
     /**
@@ -64,7 +47,7 @@ class MainActivity : HomeActivity("Main") {
      * remember the home of each screen would keep returning to the wrong one.
      */
     private fun switchToSecondaryHome(displayId: Int) {
-        openSecondaryHome(displayId)
+        openSecondaryHome(this, displayId)
         finish()
     }
 
@@ -131,13 +114,11 @@ class SecondaryHomeActivity : HomeActivity("Secondary") {
     }
 }
 
-private const val RESTORE_DELAY_MS = 1500L
-
 const val TOP_DISPLAY = Display.DEFAULT_DISPLAY
 
 /** Added by Android when its own Home button handling starts a home screen. */
 private const val EXTRA_FROM_HOME_KEY = "android.intent.extra.FROM_HOME_KEY"
-private const val EXTRA_NOT_HOME_BUTTON = "io.github.gerruhtz.thunderclap.NOT_HOME_BUTTON"
+const val EXTRA_NOT_HOME_BUTTON = "io.github.gerruhtz.thunderclap.NOT_HOME_BUTTON"
 
 /** A home screen. Also records focus and input for the hardware test. */
 abstract class HomeActivity(private val role: String) : ComponentActivity() {
@@ -160,8 +141,7 @@ abstract class HomeActivity(private val role: String) : ComponentActivity() {
         current?.let { DocumentsContract.buildDocumentUriUsingTree(it, DocumentsContract.getTreeDocumentId(it)) },
     )
 
-    fun bottomDisplayId(): Int? = getSystemService(DisplayManager::class.java).displays
-        .firstOrNull { it.displayId != TOP_DISPLAY }?.displayId
+    fun bottomDisplayId(): Int? = bottomDisplayId(this)
 
     private fun log(event: String) = ProbeLog.add("[$role, display ${display?.displayId}] $event")
 
